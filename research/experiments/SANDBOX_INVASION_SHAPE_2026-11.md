@@ -10662,3 +10662,448 @@ angle is not what holds the trough back; the floor (absolute K minimum vs the ab
   - L0Q1 (J200 quarter floor, _vlF, all data): 201,571.9 at 37 it (= LA4p). Queued L0Q3 (J110 quarter floor, _vlF, all data, from LB3). [E]
   - L0Q2 (J330 quarter floor, _vlF, all data): 201,622.5 (= LA5p). Queued L0X1 = J200 x .33 + QUARTER floor (.01155 = 6 n50), _vlF, all data, from LA7 -- the likelihood-preferred Allee with the better floor. [E]
   - LA8 (all-data J200 PIN, floor .0231, from LC3): 201,736.4 [E]. ALL-DATA J200 Allee profile at floor .0231: pin 201,736.4 / x.5 201,596.8 / x.33 201,558.5 / x.2 201,573.2 -> optimum between x.33 and x.2; the pin is ~178 worse. Queued L0X3 (J110 x.33 quarter floor, _vlF, all data). TACC workers end ~19:50 CST.
+- L0T2 (all-data J330 x .33 halved floor, _vlF): 201,620.4 vs x .2 201,637.5 -> x .33 better by 17 on J330 too [E]. Queued
+  restarts L0T2p / L0X1p (stability of the x .33 settings that now lead on fit). Local HMC pilot (LC19 point,
+  whitened_diag): still in WARMUP after ~3 h with no trace written -> [L] trajectories are saturating the depth-8 tree
+  (~38k gradient evaluations for 150 warmup draws); a full 1000-draw run at this rate would take ~1-2 days on an A100.
+- HESSIAN AT THE HMC START (HESS_L0F1: all data, _vlF, J200 x .2 floor .0231; local CPU) [E]: 2 negative directions only
+  (-43.5 capacity_factor / manifold_factor; -5e-4 obs_fledgling_weight at its boundary) vs 5 large ones at the pilot's LC19
+  point (-5.8e3 ... -85) -> L0F1 is essentially a mode. Top eig 2.48e10 (manifold_factor 92% + alpha_a), next 7.4e6
+  (ratio ~3,400); 12 |eig| < 1. Decision: STOPPED the LC19 / LC11 pilot (poor start; still in warmup after ~3.3 h) so the
+  chained quarter-floor Allee-dead renders get the GPU; then pilot HMC at L0F1 (warmup 100, 50 draws, depth 8,
+  whitened_diag; pilot_l0f1.sh). READY_A stays held until that pilot reports.
+  Local CPU: LXL1-3 = held-out-masked x .33 QUARTER floor on _vlF (J200 / J330 / J110) for held-out scores of the setting
+  that now leads on all-data fit.
+- L0Q3 (J110 quarter floor, _vlF, all data, from LB3): 201,675.5 = LA6 / L0Q3b from a different start -> J110 quarter-floor optimum confirmed. [E]
+- QUARTER-FLOOR VALIDATION (x .2, floor .01155 = 6.9x the fold; CAND_viz/LB1_ / LB2_ / LB3_, 28 figures each) [E]:
+  Allee-dead J200 0.8% (14; GP 7) / J330 0.4% (7; GP 2) / J110 1.1% (21; GP 12) vs halved floor 0.1% / 0.1% / 0.4% --
+  within the pre-registered 0.5-1.5%. Runge identical to the halved floor (GP C ~1.0 every era; ETF 1.24 in 1966-93).
+  (The audit step reported rc 1 only because the earlier CPU attempt had already completed it -- READY.json retained.)
+  Floor trade-off at x .2: quarter = equal-or-better all-data fit (J200 tie, J330 -15, J110 -35) for a small return of
+  Allee-dead cells (+0.3 to +0.7 points); halved = fewest Allee-dead cells. HMC slot A stays on the halved floor (smoother
+  bistability-wise); the quarter floor is a ready sensitivity variant.
+- L0X1p (restart, all-data J200 x .33 quarter floor, _vlF): 201,540.3 (L0X1 201,545.3) -> same basin, best J200 all-data fit. [E]
+- L0T3 (J110 x .33 halved, from LC25r): 201,813.7; L0X2 (J330 x .33 QUARTER, _vlF): 201,610.3 [E]. ALL-DATA OBJECTIVE TABLE
+  (_vl and _vlF equivalent to < .001):
+  | setting | J200 | J330 | J110 |
+  |---|---|---|---|
+  | pin, floor .0231 | 201,736.4 | -- | -- |
+  | x .5, floor .0231 | 201,596.8 | 201,630.5 | 201,933.0 |
+  | x .33, floor .0231 | 201,558.5 | 201,620.4 | 201,813.7 (init LC25r; L0T3b from LA3p running) |
+  | x .33, floor .01155 | 201,540.3 | 201,610.3 | 201,815.6 (init LC25r; L0X3b from LA6 running) |
+  | x .2, floor .0231 | 201,573.1 | 201,637.5 | 201,710.5 |
+  | x .2, floor .01155 | 201,571.9 | 201,622.5 | 201,675.5 |
+  J200 / J330 prefer x .33 + quarter floor; J110 prefers x .2 (pending the x .33 refits from the all-data optima).
+- L0T3b (J110 x .33 halved, all data, from the x .2 optimum LA3p): 201,819.4 at 277 it (L0T3 from LC25r 201,813.7) -> on J110 x .33 is ~105 worse than x .2 (201,710.5) from either start: the kernels disagree (J200 / J330 prefer x .33, J110 prefers x .2 strongly). [E]
+- L0T2p (restart, J330 x .33 halved, _vlF, all data): 201,620.1 (L0T2 201,620.4) -> stable. Local pilot at L0F1 started 18:21 after the renders: hmc_mass 573 s, potential at init 201,704.95 (incl. the new beta_E Jacobian), 2 clipped directions; in warmup. [E]
+- 18:43 CST: workers 3558537 / 8 have ~1 h left; only L0X3b running (3 slots idle) -> queued quick-converging LP2 / LP3 / LP4 (--drop_pseudozeros from the J330 / J110 x .2 and J200 x .33-quarter all-data optima) to inform the pseudo-zero decision on every kernel. HMC slots A / B and claude_regular3 still PENDING (Priority, no start estimate). [E]
+- HMC RELEASED (~18:45 CST; user: "Why were you not just doing HMC or something") [E]: hmc/READY_A (J200, init L0F1) and
+  hmc/READY_B (J330, init L0F2; new CURRENT_B.sh) set -- both slots exec laplace_fit --hmc (whitened_diag, warmup 300,
+  1000 draws, segments of 25, depth 8, 46 h) when they start. Also queued H1 (first in the gpuq worker order): a short TACC
+  pilot at L0F1 (warmup 40, 20 draws, depth 8, .9 h cap) to get steps / divergences / step size before the workers expire.
+  My error: I had held HMC behind a LOCAL-GPU pilot while TACC A100 slots sat partly idle; the pilot belonged on TACC.
+- LP3 (J110 x .2 all data, _vlF, --drop_pseudozeros): 201,709.2 at 3 it (L0F3 201,710.5) -> inert on J110 too. H1 TACC HMC pilot running on v330-016. [E]
+- LP2 (J330 x .2, --drop_pseudozeros): 201,628.5 at 221 it (L0F2 201,637.5); LP4 (J200 x .33 quarter, --drop_pseudozeros): 201,534.6 at 4 it (L0X1p 201,540.3). Pseudo-zero rows: 1-9 nats on every kernel / setting; inert. [E]
+- SLOT START PATH VERIFIED + HARDENED (user: confirm no bug keeps the slots from taking effect / losing the node) [E]:
+  sacct SubmitLine = "sbatch -J claude_hmc_A hmc_slot.slurm A" / "... B" (slot names present); hmc_slot.slurm execs
+  CURRENT_<S>.sh when READY_<S> exists (both set); overlays / inits / inputs exist on TACC; the --hmc path with the
+  beta_E fix runs on TACC through the mass step (H1 pilot: 548 s, same potential 201,704.95 as locally). Fixes: CURRENT_A /
+  CURRENT_B no longer `exec` HMC and drop `set -e`: if HMC exits for ANY reason the job falls through to
+  `exec bash hmc/gpuworker.sh` (polls the gpuq queue for the rest of the 48 h, never releasing the node); --hmc_hours
+  46 -> 44 so the last 25-draw segment ends before the wall clock. Backups CURRENT_*.sh.bak_20261108_1900.
+- L0X3b (J110 x .33 quarter, all data, from LA6): 201,768.7 vs x .2 quarter 201,675.5 -> J110 rejects x .33 (by ~93-105
+  from every start) [E].
+- HMC MONITORING (user: proper progress tracking -- step size, samples, NaNs, divergences, steps) [E]: laplace_fit run_hmc
+  now (md5 cad24a46, synced to TACC): --hmc_progress 1 (default) -> numpyro progress bar in the log during warmup AND
+  sampling (iteration, steps per draw, step size, acceptance); single chain uses chain_method 'sequential' (same sampler).
+  Warmup row and every segment row of hmc_trace.jsonl add nonfinite_potential, frac_max_depth (share of draws at 2^depth-1
+  steps), accept_min; segment rows add running ess_min / ess_median / ess_log_sigma over all draws so far and
+  n_nonfinite_draws -- on top of the existing divergences, mean / max steps, accept, step size, sigma, potential, key
+  scalars and the per-draw npz per segment. All new diagnostics in try/except (cannot stop sampling). Toy test passed.
+  Monitor: scratchpad/hmcmon.sh. H1 (old code, no progress bar) still running; H2 = progress-logging pilot at slot B's
+  J330 start (warmup 40, 20 draws) queued for the remaining worker time.
+- H2 (TACC pilot, J330, FIRST run of --hmc_progress 1 = numpyro progress bar + chain_method 'sequential') SEGFAULTED
+  (core dumped) during setup on v330-016 while H1 shared the GPU [E]; cause unknown (new progress path vs two HMC jobs on one
+  A100). Safety: laplace_fit md5 ae3a0aed... ('sequential' only when progress is on); CURRENT_A / CURRENT_B now pass
+  --hmc_progress 0 = the code path H1 is running on TACC now (extended diagnostics kept; warmup silent again). H2b
+  (progress mode, J330) queued as the test -- it landed on v330-016.b beside H1 again, so a second crash would still be
+  ambiguous. Also: gpuq/running holds stale 11-07 markers (y36 / y37 / y39 / z03 / z04) with no processes behind them.
+- H2b (J330, progress mode) SEGFAULTED at the same point as H2 (after specimens_init, before hmc_mass), again on v330-016.b beside H1 [E]. Suspects: progress mode vs J330 config vs GPU co-location. Queued H2c (J330, --hmc_progress 0) and H3 (J200, --hmc_progress 1) to separate them before the workers expire (~19:50). Slot B (J330) carries the same risk; its fallback-to-worker keeps the node either way.
+- H2c (J330, --hmc_progress 0) died MemoryError std::bad_alloc (HOST memory) on v330-001.a beside H3; H3 (J200,
+  --hmc_progress 1) on v330-001.b passed hmc_mass (763 s) and is printing warmup progress [E]. All three crashes (H2, H2b,
+  H2c) were the SECOND HMC process started on a node already running one [E]; [L] two HMC processes exhaust one
+  gpu-a100-small node's host RAM -- not the progress mode, not J330 (J330 HMC ran alone on 11-06/07). HMC slots run one
+  process per node, so the risk does not carry over; progress mode to be re-enabled for the slots once H3 logs warmup
+  iterations. Rule: never co-locate two --hmc tasks on one gpuq worker node.
+- H3 (TACC, J200 L0F1, --hmc_progress 1, alone on its GPU after H2c died) WARMUP PROGRESS [E]: it 4/40: 11 steps, step size
+  6.0e-4, acc .00, 33 s/it; it 5: 255 steps (max depth 8), 6.0e-4, acc .20, 73 s/it; it 6: 255 steps, 7.2e-4, acc .33,
+  98 s/it. Progress mode works on TACC -> CURRENT_A / CURRENT_B back to --hmc_progress 1 (installed).
+  Reading [L]: in Hessian-whitened coordinates a healthy step size is O(0.1-1); 6e-4 at max tree depth means the
+  posterior's curvature away from the mode is ~10^5-10^6 x what the mode Hessian predicts in some direction (most likely
+  the 2.5e10 manifold_factor + alpha_a direction, i.e. the stiffness is non-constant). At ~145 s / draw, 1,300 iterations
+  ~ 52 h > the 44 h cap -> a slot would return roughly 700-800 draws of a slowly mixing chain unless warmup finds a larger
+  step. Candidates (user decision): dense mass from the Hessian (hessian_fixed) instead of whitened_diag;
+  reparameterise / pin the stiff shared-field x survival-intercept combination; shorter warmup with depth 10.
+- NATIVE DEPARTURE (user ~20:15: "native departure at that extreme of a value seems improbable/cheating") [E]: candidate
+  nu (native_departure_r) = .989 under the WEAK Beta(1.5,1.5) prior = 1.1% of native-core juveniles leaving, below the
+  11-07 BBL natal-dispersal range (West: 4.3% raw > 27 km; 8-21% after recovery-bias correction -> nu ~ .79-.96 at Veit p ~ 1).
+  On 11-07 the data alone chose nu .76-.93 and the fit was prior-insensitive; in the current combination the data push nu to
+  the boundary, so the weak prior no longer reflects the banding evidence. Tests (local, from L0F1, all data, _vlF, J200
+  x .2 floor .0231): NDT_ND_bbl = BBL-anchored Beta(17,3) (11-07 pre-registration; GPU); NDT_ND_fix85 = nu held ~.85
+  (Beta(850,150); CPU 8-15); NDT_ND_off = no native departure (nu = 0; CPU 16-23). Read: nu, objective cost, D, ETF
+  inflation, Mexico. HMC slots stay READY on the weak-prior L0F1 / L0F2 for now; they will be repointed to the BBL-prior
+  refit when it lands (if a slot starts earlier, stop and restart it). Local GPU pilot stopped (H3 on TACC showed the
+  same geometry). H3 final: warmup it 7/40, 255 steps, step size 9.6e-4, acc .43, 113 s/it -- worker expired before the
+  first trace row. LXL1 (J200 x .33 quarter, held-out masked) 158,323.0 / 48,040.4; LXL2 (J330) 158,383.0 / 48,200.1.
+- CORRECTION (user: "the dispersal kernel also includes non-dispersal (or within-cell dispersal)") [E]: model departure =
+  entering the disperser pool; the kernel returns its own-cell mass k0 to the natal cell (V&L _vlF masters: J330 .148,
+  J200 .210, J110 .308). Share leaving a core cell at K (Veit p ~ 1) = (1 - nu)(1 - k0), not (1 - nu). Implied nu from the
+  West banding: raw 4.3% (> 27 km) -> .95 / .95 / .94 (J330 / J200 / J110); bias-corrected 8-21% leaving a 54-km cell ->
+  .75-.90 / .73-.89 / .69-.88. Earlier ".79-.96" ignored k0. nu = .989 -> ~0.9% of core juveniles leave the cell (J200),
+  still below even the raw banding share; Beta(17,3) (90% .71-.95) still covers the corrected range. Remaining
+  approximations: Veit departure < 1 below K; "> 27 km" vs crossing a 54-km cell boundary.
+- NDC (calibrated 99% priors) from the weak-prior optima [E]: J200 201,618.5 at 41 it with nu STILL .9883 (objective +45 =
+  the prior penalty; nu did not move); J330 201,703.2 / J110 201,722.2 after 1 / 3 it (early stops at the boundary).
+  Either the likelihood pushes nu that hard or L-BFGS cannot leave the boundary along the logit coordinate. NDC2_*:
+  restarts with nu set to the prior mean (J200 .818 / J330 .833 / J110 .794), same calibrated priors, local GPU in sequence.
+  ND_fix85 (nu ~ .85 tight) / ND_off (nu = 0) still on CPU.
+- NATIVE DEPARTURE DECISION (user ~20:50: "We should either get rid of the separate native departure or pin it to where our
+  prior is centered") [E]. Snapshot evidence first (all data, J200 x .2 floor .0231, mid-run): weak prior nu .988 D -.120
+  x1.51; calibrated prior restart nu .929 (drifting up) D -.142 x1.49; nu = 0 (it ~60) D -.204, GP 1910 .60, x1.46,
+  objective +384 so far -> constraining nu DEEPENS the trough (lambda takes over keeping the early Plains empty); the cost
+  is fit. Code: age_priors native_departure.pinned (deterministic site; sampled outside sample_priors so pinned_sites
+  cannot reach it). Running both options to convergence, all data, _vlF: NDP_* = nu pinned at the calibrated centre
+  (J200 .818 / J330 .833 / J110 .794; GPU, sequential); NDO_* = nu off (J200 = NDT_ND_off continuing on CPU 16-23;
+  J330 then J110 on CPU 8-15). Calibrated-prior (NDC2) and nu~.85 (fix85) runs stopped as moot.
+- DECISION (user ~21:30): "As long as 330 and 110 are reasonable, pinning seems the way to go" -> native departure PINNED at
+  the BBL-calibrated centre. Snapshots before stopping the nu-off arm [E]: J200 pinned .818 (it 1760) +52 vs weak prior,
+  D -.152, x1.55; J200 nu off (it 260) +229, D -.178, x1.54; J330 nu off (it 130) +427, D -.145, x1.97 (ETF 1910 .60, GP
+  .46). nu-off runs stopped. age_priors (native_departure.pinned) synced to TACC (md5 72e5c78a; TACC model code otherwise
+  = committed HEAD). GPU continues NDP_J200 -> NDP_J330 -> NDP_J110 (all data); CPU: NDPH_* = held-out-masked pinned fits
+  on all three kernels (for the selection table). HMC slots to be repointed to NDP_J200 / NDP_J330 when they land.
+- DECISIONS (user ~22:00: fix theta and rho_fl; "Just make sure the choices are documented") [E]: theta (survival share of
+  the density brake) = 0 via adult_survival_dd.enabled false (exactly c_s = 0); rho_fl (fledgling weight in BBS counts) = 0
+  via the new observation.fledgling_weight_fixed (age_priors; synced to TACC, md5 6c91f684). Both sat at their boundaries
+  (1.2e-4 / 3.7e-4) and are flat HMC directions. Documented: docs/model_spec/DECISIONS.md (D1-D7 + pending P1-P3) and
+  docs/PRIORS.md (header, Density regulation, Departure, Observation model). Overlays *_NDpinF_local.json (pinned nu +
+  theta 0 + rho_fl 0). GPU chain: after NDP_J200b -> NDF_J200 refit -> short HMC pilots hessian_fixed vs whitened_diag.
+- OVERNIGHT TACC PLAN (user: make sure we don't lose TACC access overnight) [E]: the HMC slots are SLURM jobs that need no
+  SSH at start; the ControlMaster (ControlPersist=yes, up 37 h, MFA to reopen) is only needed for my monitoring / pushes.
+  (1) CURRENT_A / CURRENT_B rewritten SELF-CONTAINED (backups .bak_20261108_2200): at start they refit the FINAL model
+  (overlays ALL_J200NDF / ALL_vlssNDF = pinned nu, theta 0, rho_fl 0, all data, _vlF) from the first existing init
+  (A: inits/NDF_J200.npz -> inits/NDP_J200b.npz -> L0F1; B: inits/NDF_J330.npz -> inits/NDP_J330.npz -> L0F2), then HMC
+  from that mode (whitened_diag, warmup 300, 1000 draws, 40 h cap, progress on), then fall back to the gpuq worker.
+  (2) inits/NDF_J200.npz (local NDF_J200: 201,622.3; theta / rho_fl fixed is inert, +0.6 vs NDP_J200b 201,621.7) and
+  NDP_J200b.npz pushed. (3) gpuq pre-loaded: NDF2 / NDF3 (final-model all-data fits J330 / J110) for any fallback / future
+  worker (claude_regular3 jobs also exec gpuq workers). (4) ssh_keepalive.sh exercises the socket every 10 min with
+  ServerAliveInterval 30 and exits (notification) on the first failure. TACC code md5s = local (age_priors 6c91f684,
+  laplace_fit ae3a0aed).
+- LAPLACE + IMPORTANCE SAMPLING (user-approved plan) [E]: laplace_fit.py gains --is_draws / --is_proposals and run_is():
+  same target as HMC (objective - log|J| - log sigma, beta_E logit Jacobian included), proposals around the mode with the
+  eigen-clipped inverse Hessian: gauss, Student-t 5 df, gauss x1.5; log w = log p - log q; Pareto-k by scipy genpareto MLE
+  on the top M = min(.2 S, 3 sqrt S) weights; ESS; top-weight whitened directions; is_summary.json + is_draws.npz (log w,
+  50 top draws, 200 importance-resampled draws per proposal). Chain (is_chain.sh): after the hessian_fixed HMC pilot ->
+  IS on NDF_J200 (2,000 draws x 3 proposals, local GPU) -> whitened_diag pilot. Local-only change (TACC HMC path
+  unaffected: the beta_E condition is now `a.hmc or a.is_draws > 0`).
+- TACC queue 21:53 CST [E]: claude_hmc_A/B (gpu-a100-small, 24/24 busy) 42 eligible jobs ahead (46 three hours earlier), no SLURM start estimate; claude_regular3 x3 (gpu-a100) ~125 ahead; fairshare factor 67. User: no gpu-a100-dev submission -- wait for the slots as fairshare improves.
+- NDP_J110 (J110, nu PINNED .794, all data, x .2, floor .0231, _vlF; theta / rho_fl still free) [E]: 201,747.1 (757 it,
+  converged) vs free nu L0F3 201,710.5 -> +37 nats. D -.182 (free -.172), ETF 1910 / 2010 .94 / 1.44, rise x1.53 (free
+  x1.55), GP 1910 .70; Mexico seeded 91% occupied, 126 observed vs 99.9 predicted detections. -> pinning is reasonable on
+  J110 (user condition): trough slightly deeper, inflation unchanged. Local queue (localq lanes: cpu1 8-15 / cpu2 16-23 /
+  cpu3 24-31 / gpu 0-7) started 00:30 CST 11-09 so CPU / GPU pick up queued tasks as fits finish.
+- HMC PILOT, FULL-HESSIAN MASS (local GPU, J200 final model NDF_J200, all data; mass = inverse of the mode Hessian, 3
+  negative directions clipped, eig max 2.96e10) [E]: warmup 3.4 h -> step size 7e-5, 93% of transitions at max depth
+  (255 steps), 4 divergences, accept .75; 10 draws in 4.15 h. WORSE than the whitened-diagonal mass on the same model
+  family (step ~1e-3 on TACC H3). Mechanism (likely): a fixed full-Hessian metric fits only the mode; if curvature along
+  the stiff direction changes away from the mode, the preconditioner mis-scales there and the step collapses. The
+  clipped negative eigenvalues mean the mode Hessian is not even positive definite in 3 directions. -> hessian_fixed
+  is not the route; the stiff-direction curvature profile (strategy 3) is the next diagnostic. IS (Laplace proposal,
+  2,000 draws x gauss / t5 / gauss15) started 01:54 CST on the same mode; then the whitened-diagonal pilot.
+- NDPH_J200 (J200, nu PINNED .818, HELD-OUT-MASKED, x .2, floor .0231; theta / rho_fl free) [E]: 158,406.1 (1273 it),
+  held-out 47,947.2 vs free nu (LC19 / LFL1) 158,315.2 / 48,024.3 -> pinning costs 91 on the fitted rows but IMPROVES
+  held-out by 77. Mechanism (likely): a free nu near 1 let the native cores export almost nothing, which fits the
+  pre-1993 / seen-route rows but forecasts the unseen blocks and 2021-25 worse; the banding-calibrated nu generalises
+  better. Supports D5 on predictive grounds, not only plausibility. J330 / J110 held-out pinned fits (final settings,
+  NDPHF_*) queued on local CPU lanes; references: J330 48,194.3, J110 47,830.0. CURV (curvature profile) OOMed beside IS
+  on the GPU -> queued first in the GPU lane after the IS chain.
+- NDP_J330 SNAPSHOT (J330, nu PINNED .833, all data, x .2, floor .0231, _vlF; it 1340, grad_l2 ~27, still creeping) [E]:
+  201,684.0 vs free nu L0F2 201,637.5 -> +47. D -.179 (free -.139), ETF 1910 / 2010 .74 / 1.21, rise x1.64 (free x1.67),
+  GP 1910 .54; Mexico 91% occupied after spin-up, 84 predicted vs 126 observed detections (J110 99.9; slightly low).
+  PINNED-nu KERNEL MATRIX (all data, x .2, floor .0231): D / rise J330 -.179 / x1.64, J200 -.152 / x1.55, J110 -.182 /
+  x1.53 -> worst D -.152, worst rise x1.64 (free nu: worst -.119 / x1.67). Pinning deepens the trough on every kernel at
+  unchanged-or-lower inflation, for +37-52 nats each. User condition ("as long as 330 and 110 are reasonable") MET.
+- NDP_J330 CONVERGED: 201,684.04 at 1346 it (= the snapshot read above; readouts stand). Pushed to TACC as inits/NDP_J330.npz
+  (md5 30bb87ea) so HMC slot B starts from the pinned-nu J330 optimum instead of free-nu L0F2. All TACC jobs still PENDING.
+- LAPLACE + IS (local GPU, J200 final model NDF_J200, 2,000 draws per proposal) [E]: gauss Pareto-k 1.27, ESS 1.0 of 2000;
+  t5 k 1.27, ESS 1.0; dU (U - U_mode) quantiles 5/50/95% = 9.8e3 / 1.8e5 / 1.2e6 (a 230-d Gaussian would give ~115 +- 11).
+  FAILED as an approximation. Mechanism (likely, test queued): the metric CLIPS the mode Hessian's 3 negative eigenvalues
+  (min -393) to 1e-2 -> proposal sd 10 along directions whose curvature magnitude is ~400 (scale ~.05), so every draw is
+  thrown far out along them. The same clipped Minv is the fixed-Hessian HMC mass (step 7e-5) and the starting metric of
+  the whitened-diagonal HMC (whose warmup can adapt those directions back, which would explain its better step ~1e-3).
+  FIX (laplace_fit metric_eigs, --metric_eig abs default): max(|eig|, 1e-2), the softabs idea (Betancourt 2013). The
+  whitened-diagonal pilot that follows IS in the chain loads the fixed code (abs metric). Queued on the GPU lane: ISA
+  (IS with abs metric, 1,000 draws x 3) -> curvature profile -> final-model validation renders. TACC laplace_fit NOT
+  updated yet (slots still pending; push once ISA confirms).
+- NDPHF_J110 (J110, nu PINNED .794 + theta 0 + rho_fl 0, HELD-OUT-MASKED, x .2, floor .0231) [E]: 158,483.9, held-out
+  47,856.2 vs free nu 47,830.0 -> pinning costs 26 on J110 held-out (J200: pinning GAINED 77). Mixed predictive verdict
+  across kernels; J330 (NDPHF_J330) pending. cpu2 lane refilled: NDF_J330 (final model, all data, from NDP_J330) then
+  NDF_J110, each with readouts. Whitened-diagonal HMC pilot (local GPU) now running on the |eig| metric.
+- NDPHF_J330 (J330, nu PINNED .833 + theta 0 + rho_fl 0, HELD-OUT-MASKED) [E]: held-out 48,164.5 vs free nu 48,194.3 ->
+  pinning GAINS 30. HELD-OUT, PINNED vs FREE nu: J330 -30 / J200 -77 / J110 +26 (negative = pinned better); sum -81.
+  Pinning is predictively neutral-to-better on 2 of 3 kernels; J110's 26-nat loss is the exception.
+- WHITENED-DIAGONAL PILOT on the |eig| metric (local GPU, J200 NDF_J200) [E, in progress]: warmup it 52/60, step size
+  1.8e-3 .. 5.1e-3 (TACC H3 on the clipped metric ~1e-3), accept .78, but STILL 255 steps (depth 8) every transition,
+  ~211 s per iteration. The metric fix helps 2-5x on step size, not enough to leave max depth.
+- Queue refill (05:40): cpu1 NDF_J110 (final model all data) -> FIN_J110_quarter; cpu2 NDF_J330 -> FIN_J330_quarter;
+  cpu3 FIN_J200_x033 -> FIN_J200_quarter (quarter-floor / x.33 sensitivity fits at the final settings, all data).
+  Pulled LA5p / LA6 (quarter-floor all-data optima) from TACC as inits.
+- NDF_J330 (FINAL MODEL J330: nu pinned .833, theta 0, rho_fl 0, all data, x .2, floor .0231, _vlF; from NDP_J330) [E]:
+  201,686.1 (332 it; NDP_J330 201,684.0 -> theta / rho_fl fixing inert, +2). D -.180, ETF 1910 / 2010 .74 / 1.21, rise
+  x1.63, GP 1910 .54; Mexico 91% after spin-up, 84.1 predicted vs 126 observed detections. Pushed as TACC
+  inits/NDF_J330.npz (slot B's first-choice init).
+- TACC: claude_hmc_A / B now have projected starts 2026-11-09 17:19 / 17:31 CST (still PENDING, Priority). TODO before then: push laplace_fit with the |eig| metric once ISA confirms (TACC still on the clip metric, md5 ae3a0aed).
+- WHITENED-DIAGONAL PILOT, |eig| METRIC (local GPU, J200 NDF_J200; warmup 60) [E]: final step 6.8e-3 (clip-metric TACC H3
+  ~1e-3; fixed-Hessian 7e-5), accept .78, 2 divergences, 95% of transitions at max depth 8 (255 steps), 10 draws in
+  4.23 h. Reading (likely): in whitened coordinates a well-matched posterior needs step ~.3-1 and trajectories of ~3 units;
+  step 7e-3 means at least one whitened direction is ~100x narrower somewhere along the trajectories than the mode Hessian
+  says, i.e. non-constant curvature (a diagonal adaptation would have fixed a constant, axis-aligned mismatch). Next on the
+  GPU lane: ISA (IS on the |eig| metric: is the posterior near-Gaussian once the negative directions are scaled?) and the
+  curvature profile (which directions change curvature away from the mode).
+- ISA: LAPLACE + IS ON THE |eig| METRIC (local GPU, J200 NDF_J200, 1,000 draws per proposal) [E]: dU quantiles 5/50/95%
+  gauss 121 / 171 / 2,513 (clip metric: 9.8e3 / 1.8e5 / 1.2e6; ideal Gaussian ~115 +- 11); t5 72 / 212 / 31,079; gauss15
+  179 / 273 / 35,618. Pareto-k 5.9 / 7.6 / 9.1, ESS 1.0 / 4.4 / 1.8. -> CLIP DIAGNOSIS CONFIRMED (bulk dU fell ~1000x;
+  the bulk of the posterior is near the Laplace Gaussian once the 3 negative directions are scaled by |eig|), but IS
+  still fails: ~5% of draws sit >2,500 nats above the mode -- hard walls a few sd out in some directions -- and in 230-d
+  even the bulk excess (median 171 vs 115) spreads log-weights too widely. Laplace + IS is NOT a viable posterior route;
+  HMC stays the route. Curvature profile running on the GPU to localise the walls.
+- TACC laplace_fit UPDATED (07:15 CST): md5 ae3a0aed -> 800a6bb7 (= local: |eig| metric default, run_is, run_curv);
+  old file kept as laplace_fit.py.bak_20261109_clipmetric. HMC slots A / B (projected 17:19 / 17:31) will start
+  whitened-diagonal HMC on the |eig| metric (local pilot on this code path: step 6.8e-3 vs ~1e-3 on clip).
+- CURVATURE PROFILE (local GPU, J200 NDF_J200, HMC target; laplace_fit --curv_profile 8; whitened-sd steps) [E]:
+  (1) STIFFEST direction (eig 2.96e10; manifold_factor 93%, alpha_a 3%): the curvature is a SPIKE at the mode -- c(t)/c(0)
+  .64 at t = -.5, .03 at t = +1, ~-.05 to -.6 beyond; U rises only 0.7 / 1.3 at t = -4 / +4 (Gaussian: 8). The posterior
+  is far WIDER along this direction than the Hessian says; the 3e10 is a local cusp, and a cusp (not a wide narrow
+  valley) is what holds the HMC step size down whenever a trajectory crosses it.
+  (2) Directions 4-8 (eig 3e4-1e5, manifold_factor 68-99%): one-sided KINKS at the mode -- at t = -.25, dU 0.8-1.9 (vs
+  .03 quadratic), slope -9 to -22, curvature ratio -84 to -521; the + side is near-quadratic. The mode sits on a kink.
+  (3) eig 7.6e6 (manifold_factor 87%) and the obs_conc_kappa direction: clean quadratics (ratio ~1 over +-4).
+  (4) Negative directions: eig -393 (manifold_factor 90%, capacity_factor 7%) and -14.8 (capacity_factor 77%) are mild
+  ridges (dU 13-35 at +-4); eig -.52 (disease_w_sev 31%, capacity_factor 27%, manifold_factor 17%, disease_w_lag 7%) has
+  a WALL: dU 31 at t = -1, 2,755 at -2, 42,452 at -3 (-> the ISA high-dU draws).
+  Reading: the stiffness is non-smoothness in the shared-manifold direction, not a narrow Gaussian. The K floor is
+  additive (K + floor; smooth) and the FFT floor is the smoothed x^3/(x^2+tol^2), so neither is an obvious hard max;
+  candidates: the smoothed FFT floor's tiny tolerance (tol ~1e-14 x max; curvature ~1/tol for leading-edge cells, which
+  matter because a pulled front grows from its tail), or a where / clip in the dynamics. QUEUED (GPU): per-term profile
+  (--curv_terms, fine grid near t = 0) to see which likelihood term carries the kinks and the wall.
+- FINAL-MODEL VALIDATION RENDER (NDF_J200, local; CAND_viz/NDF_J200/map_diagnostics, 38 panels incl. 17 barrier crossing,
+  23 / 23b Runge) [E]: invasion progression -- West stable 1902-51, East spreads from the 1940s release, Plains sparse
+  until ~2000, the two fronts meet by 2025; Runge C ETF 1.25 (1966-93, source while expanding) -> .96 / 1.01, GP .98 /
+  .97 / .99, source share .61 / .50 / .61. Plausible; full set for user review.
+- PER-TERM CURVATURE PROFILE (CURVT_NDF_J200; fine grid near the mode) [E]: the one-sided kinks are in the CBC COUNT term.
+  Direction eig 1.0e5 (manifold_factor 99%): cbc_count_nll -.06 at t = -.1 -> +.82 at -.2 -> 1.63 at -.3 (dU .009 -> 1.25
+  -> 2.25); eig 4.3e4: cbc_count_nll .003 at -.2 -> 1.24 at -.3. Other terms smooth through the jump. The stiffest
+  direction (eig 3e10) is smooth on the fine grid but non-Gaussian: a narrow curvature well ~1 nat deep (curvature ratio
+  .37 at t = .5, ~0 at 1) inside a broad flat basin, with marginal_obs (BBS) on the - side and cbc_count_nll / specimens
+  on the + side.
+  Mechanism (likely; test queued): the CBC latent-count circle effects come from an inner Laplace solve of FIXED 40
+  clipped-Newton steps from zero (clip +-1, H = max(-d2, 0) + 1, log max(A, 1e-12)); circles whose predicted
+  abundance is ~0 but whose counts are positive need large effects and do not converge in 40 clipped steps, so the
+  inner solution -- and the Laplace nll -- is piecewise-smooth in the outer parameters. TEST (GPU lane): same 7
+  directions with --cbc_inner_iters 200 (new flag; default 40 unchanged); --curv_dirs_from reuses saved directions.
+- CBC INNER-SOLVE TEST (CURVI200: same directions, --cbc_inner_iters 200) [E]: profile IDENTICAL to 40 iterations (4
+  decimals) -> the inner Laplace solve was converged; the cbc_count_nll jumps are NOT a numerical artefact. The shape
+  (steep ~1 nat rise over ~3e-4 in manifold_factor, then flattening) suggests a threshold switch in the DYNAMICS (a cell
+  crossing an establishment / Allee threshold changes predicted birds at a CBC circle) -- likely, not yet shown. Queued
+  (GPU): --curv_dump (new) saves per-row CBC A / ll / circle effects / N_land at t = -.05 .. -.3 along that direction to
+  find the circles and cells.
+- CBC JUMP LOCALISED (CURVD dump along direction eig 1.0e5, t = -.05 .. -.3) [E]: of the +.74 change in the circle
+  terms between t = -.1 and -.2, +.59 is ONE circle (index 56; 7 zero counts 1905-21): its predicted abundance rises
+  3-20x (e.g. .0129 -> .261) as a nearby cell SWITCHES -- cell 678 (50.0 N, 119.7 W; interior BC, Okanagan) 1928
+  density .0047 -> .83 (x176); neighbours 602 / 601 / 679 / 603 / 525 (50.2-50.9 N, 119-121 W) follow (x4-x42). Next
+  circle 55 (+.11; 8 zeros 1927-36) same mechanism. -> the one-sided kinks are a BISTABLE ESTABLISHMENT SWITCH at the
+  northern edge of the native range: a tiny habitat-factor change decides whether interior-BC cells establish by the
+  1920s, and early CBC zeros there price that switch. Model behaviour (Allee + floor at a range margin), not numerics.
+  HMC implication: the posterior contains near-discontinuous switches wherever an edge cell sits near its establishment
+  threshold; NUTS must take steps small enough to resolve each switch it crosses. Options for the user (not decided):
+  long chains as is; softening the establishment threshold (weaker Allee / stochastic smoothing); or an observation
+  layer that is less sensitive to whether an outlying cell has established (e.g. CBC zeros near the margin).
+- FINAL-MODEL VALIDATION RENDER J330 (NDF_J330; CAND_viz/NDF_J330/map_diagnostics, 38 panels incl. 17 / 17b / 23 / 23b)
+  [E]: Runge C ETF 1.25 / .97 / 1.01, GP .97 / .96 / .98 (1966-93 / 1994-2009 / 2010-25) -- same pattern as J200.
+- LOCAL HMC CHAIN HMC_L1_NDF_J200 started 08:20 CST (local GPU; final J200 model; whitened_diag on the |eig| metric,
+  warmup 300, 1000 draws, segments of 25, depth 8, seed 901, 160 h cap) -- a second chain beside TACC slot A for R-hat.
+- FIN_J200_x033 (J200 FINAL settings -- nu pinned .818, theta 0, rho_fl 0, all data, floor .0231 -- at Allee x .33) [E]:
+  201,614.8 (2213 it) vs x .2 NDF_J200 201,622.3 -> x .33 better by 7.5 (free nu: by 15). D -.101 (x .2: -.152), ETF
+  1910 / 2010 .78 / 1.25, rise x1.60 (x .2: x1.55), GP 1910 .66; Mexico 89% after spin-up, 93.3 predicted vs 126.
+  Pinning nu halves the likelihood preference for x .33; x .2 keeps the deeper trough at slightly lower inflation.
+- ALLEE vs SWITCH TEST running (CPU 0-7): the CBC-switch walk (direction eig 1.0e5, t -.5 .. +.5) replayed at the same
+  parameters with n50 x1.65 (= x .33) / x1 / x.5 (x .1) / x.25 (x .05) / ~0 (off): does cell 678 still flip, does the
+  cbc jump shrink? Softening alternative noted for the user: the clumped-Allee aggregation k (=3) sets the curve's
+  steepness; smaller k = gentler threshold (untested).
+- NDF_J110 (FINAL MODEL J110: nu .794, theta 0, rho_fl 0, all data, x .2, floor .0231, from NDP_J110) [E]: 201,747.6
+  (848 it; NDP_J110 201,747.1 -> inert), D -.182, rise x1.53, ETF 1910 / 2010 .94 / 1.44; Mexico 93% after spin-up,
+  99.9 predicted vs 126. FINAL-MODEL KERNEL MATRIX (all data): J330 -.180 / x1.63, J200 -.152 / x1.55, J110 -.182 /
+  x1.53 -> worst D -.152, worst rise x1.63.
+- ALLEE vs SWITCH TEST (ALLEESW_*; same parameters = the x .2 final J200 mode, walk along direction eig 1.0e5, only n50
+  changed; NOT refitted) [E]: cell 678 (Okanagan) 1928 density / CBC jump --
+  x .33: firmly EMPTY (.0026 throughout), smooth (dObj linear, -2.1 .. +2.3 over t -.5 .. +.5);
+  x .2 (current): sits AT its tipping point -- .0046 at t = 0, .0050 at -.15, .83 at -.2 (cbc +.82, obj +1.2 in one step);
+  x .1 / x .05 / off: firmly ESTABLISHED (1.09-1.10 throughout), smooth -- the cell cannot be held empty at all.
+  Objective at these unrefitted parameters: x .33 +2,341, x .1 +19,809, x .05 +30,154, off +87,013 (vs x .2).
+  Reading: weaker Allee does not make the switch gentler; it removes it here because the cell can no longer be held
+  empty (bistability gone). The x .2 optimum sits right at the tipping point -- established mechanism (likely general):
+  where data demand an early-empty marginal cell and habitat favours it, the only way the deterministic model holds it
+  empty is Allee bistability, so the fit pushes parameters to the edge of the "stays empty" region and the posterior
+  straddles the cliff. Weaker Allee -> fewer cells that can be held empty -> fewer such cliffs, but each remaining one
+  is just as sharp (and fit / trough worsen). Softening (smaller aggregation k) would change the cliff's SHARPNESS
+  instead -- untested.
+- SOFTENED-ALLEE DIAGNOSTIC QUEUED (user exchange 09:30: the softening option is the EXISTING Allee curve's steepness
+  dial, allee_prior.aggregation_k = 3; smaller k = broader, shallower mate-finding transition, k = 1 hyperbolic).
+  SOFT_k1 / SOFT_k05: J200 final settings, all data, from NDF_J200, aggregation_k 1 / .5 with n50_raw shifted (-4.0049 /
+  -4.4104) so the half-saturation density is unchanged (half-point x = k(2^(1/k) - 1): .78 at k 3, 1.0 at k 1, 1.5 at
+  k .5) -- only the curve's sharpness changes. Then: trough / inflation readouts, the switch walk at the new optimum,
+  and (if the switch softens) a short HMC pilot. Queued on cpu3 / cpu1 after the quarter-floor fits.
+- FIN_J330_quarter (J330 final settings with the quarter K floor .01155, all data) [E]: 201,679.3 (1470 it), vs 201,686.1 for the standard floor (NDF_J330), so 6.8 better. D -.175 vs -.180, rise x1.62 vs x1.63; Mexico predicted 82.2 of 126 (84.1 with the standard floor). Floor-dominated occupied cells in 2010-19: 20% vs 29%, holding 1.2% vs 3.0% of birds. On J330 the quarter floor is a small fit gain and leaves the trough and inflation unchanged. 12:07: SOFT_k05 moved to the idle cpu2 lane.
+- FIN_J110_quarter (J110 final settings, quarter K floor, all data, init = older quarter-floor fit LA6) [E]: 201,805.0 (538 it), 57.4 WORSE than the standard floor NDF_J110 (201,747.6); D -.177 vs -.182, rise x1.60 vs x1.53, Mexico 98.3 vs 99.9. Likely a worse basin inherited from the older init (LA6 predates the nu pin / theta 0 / rho_fl 0), not a floor effect. On J330, where the init was close, the quarter floor was 6.8 better. 12:11: added a cores 0-7 lane (cpu0, beside the GPU HMC host) and queued FIN_J110_quarterN, then FIN_J200_quarterN: the quarter floor started from NDF_J110 / NDF_J200, for a clean comparison. SOFT_k1 moved to cpu1 and started 12:11. Watch for any HMC_L1 slowdown from sharing cores 0-7.
+- SOFT_k05_J200 (J200 final settings, all data, Allee aggregation_k .5 instead of 3, n50 shifted to keep the half-saturation density) [E]: 202,978 at the switch -> converged 201,693.6 (248 it, L-BFGS relative-reduction stop), 71.3 WORSE than NDF_J200 (201,622.3). D -.186 (k 3: -.152), rise x1.62 (x1.55); Mexico predicted 85.4 of 126; floor-dominated 2010s cells 27% (2.7% of birds). So the softest curve costs fit AND deepens the trough and inflation. Mechanism (likely): at a fixed half point, small k gives a heavy tail, 1 - (1 + x/k)^-k approaches 1 slowly, so established populations keep a residual mating deficit that growth (lambda) has to offset. Cliff checks (SOFTSW_k05 / SOFTCURV_k05) started 13:34 on cpu2. HMC_L1 warmup at 86/300: step median ~1e-2 (range 1e-3 to 2.7e-2), 255 steps on 80 of 86 iterations; the diagonal adaptation windows end at about 100 / 150 / 250.
+- SOFTSW_k05 (Okanagan switch walk at the k .5 optimum, along NDF_J200 direction #226) [E]: smooth, dObj +.15 at t -.5 (k 3: a 1.2-nat jump between t -.15 and -.2). But the k .5 optimum has the Okanagan cell (678) ESTABLISHED (N 1910 1.09, 1928 .76; k 3: .002 / .005), so the walk never reaches the switch. Same pattern as ALLEESW x.1/x.05: smooth only because the cell is on the occupied side, which ignores circle 56's zero counts (likely part of the 71-nat cost). Not evidence that the curve is softer; the 8-direction kink profile (SOFTCURV_k05) follows. HMC_L1 at 14:15: warmup 99/300, steady 3.5 min/iteration (the cores 0-7 lane does not slow it); step median ~1e-2 through the first window; warmup ends about 02:00.
+- 2026-11-09 ~15:40 PAPER-DRAFT CHECKS [E]:
+  (1) ABSOLUTE BRIDGE ON THE FINAL FIT (NDF_J200; scratchpad abs_calib_final.py): 1 mean-route count = .799 [.400] birds/km2 at PIF 40 M [20 M]. n50 = softplus(-3.756) = .0231 TYPICAL-route counts (route effect 0); x exp(sigma^2/2) = 2.04 (sigma 1.196) to mean-route units, x .819 for the clumped curve half point (k 3) -> half-saturation ~.031 [.015] birds/km2 (CORRECTED 18:15 by the methods agent; my first figure .018 omitted both factors): at V&L weakest (.025) at 40 M, below it at 20 M. Median K in occupied US+CA cells 2010-19 = 3.58 birds/km2; median density 1.73. Founders in the release cells in 1951: .054 model units = ~5,600 [2,800] birds vs Elliott & Arbib ~280 (10-20x).
+  (2) EARLY CBC IN THE 1940s: every positive 1940-50 count is in western cells (grid col <= 51; release cols 88-89); the lowest expectation among scored 1940s positives is .055 (<= 6 nats). Nothing is scored against an empty East.
+  (3) DATA-DECISION CONFLICT: the final 'all data' fits still drop early-CBC rows flagged cbc_train = 0 (= the CBC spatial holdout): 4,229 of 14,740 rows up to 1965 (laplace_fit.py keep = cbc_train > 0). D2 removed the BBS holdout masks only. Raised with the user; not changed.
+  (4) DIRECTIONAL CROSSING COST: journey survival Q is indexed by the arrival cell and the arrival direction, and its path summary weights habitat near the landing cell, so the per-cell west-minus-east map shows the local east-west habitat gradient. Great Plains mean (westward - eastward) is -.0002 / -.0007 / -.0052 by band (J200), about -.0008 mass-weighted (~0.1 percentage point). The corridor panels differ by a scale factor only (rho >= 1).
+- 2026-11-09 ~15:30 USER DECISION: final all-data fits INCLUDE the early-CBC spatial-holdout rows (D2 extended to the CBC). laplace_fit.py --cbc_include_holdout (keep = years <= 1965, train flag ignored). Pushed to TACC (laplace_fit md5 ce238c90; CURRENT_A/B.sh add the flag; backups *.bak_20261109_precbcall); slots now projected 18:40 / 19:16 and will refit from NDF_* with the new data before HMC. Local refits queued: NDC_J200 (cpu3, started 15:30), NDC_J330 (cpu2 after the k .5 checks), NDC_J110 (cpu0 after FIN_J110_quarterN). FIN_J200_quarter (old init, old data) stopped -> aborted_FIN_J200_quarter_superseded_cbcall. Held (localq/hold/): FIN_J200_quarterN, 60_paper_audits, 61_paper_replays -- re-point at NDC_* fits when they exist. HMC_L1 (local GPU) continues on the old data for now. Note: the early-CBC file already drops every circle east of 100 W in 1940-50 (Codex prepare_cbc_early.py left truncation), so the 1940s release colony never enters the likelihood.
+- 2026-11-09 18:50 readouts [E]:
+  - CBA_J200 (J200 final settings, ALL data incl. the 4,229 early-CBC holdout rows, from NDF_J200): 206,024.4 (509 it; the objective is not comparable to the 201.6k fits because it scores 14,740 vs 10,511 CBC rows). D -.146 (NDF_J200 -.152), ETF 1910/1950/1966/2010 .83/.88/.97/1.24, rise x1.49 (x1.55); Mexico predicted 87.6 of 126; floor-dominated 2010s cells 27% (2.6% of birds). Adding the holdout rows slightly reduced trough D and inflation. The TACC slot-A refit of the same setting reached 206,022.5 in 13 min on an A100, so the two agree.
+  - FIN_J110_quarterN (J110, quarter K floor, from NDF_J110): 201,709.9 (965 it), 37.7 BETTER than the standard floor NDF_J110 (201,747.6). D -.180 vs -.182, rise x1.54 vs x1.53, Mexico 98.4 vs 99.9. With a clean init the quarter floor improves fit (J330 +6.8, J110 +37.7) and leaves D and inflation unchanged. The earlier 57.4-worse FIN_J110_quarter came from its old init.
+  - SOFT_k1_J200 (aggregation_k 1): 201,646.0 (810 it), 23.7 worse than k 3 (NDF_J200 201,622.3). D -.160, rise x1.60. Ordering k 3 < k 1 < k .5 holds on fit, D and inflation, so softening the Allee curve buys nothing. The walk/curvature check finished rc 0.
+  - Queued on cpu3: FIN_J200_quarterC (quarter floor, all data incl. holdout, from CBA_J200), then the contribution audit on CBA_J200.
+  - HMC: slot A (TACC, CBA-equivalent data) is sampling-warmup 19/300 at ~61 s/it, depth 255, step ~1e-3 (early windows), warmup ETA ~23:30. Slot B projected start 21:10. Local HMC_L1 (old data) is at warmup 177/300, 212 s/it, depth 255, step ~1e-2, acc .82, warmup ETA ~02:00.
+- CBA_J110 (J110 final settings, ALL data incl. holdout rows, from NDF_J110) [E]: 206,146.0 (223 it). D -.177 (NDF_J110 -.182), ETF rise x1.53 (x1.53); Mexico 98.2 of 126; floor-dominated 2010s cells 34% (3.9% of birds). As on J200, the holdout rows leave D and inflation essentially unchanged. 19:02 cpu0 queued FIN_J110_quarterC then CRW1_J110C (both all data, from CBA_J110).
+- CRW1_J200 mid-run (it 110, 206,032.5 vs CBA_J200 final 206,024.4): BBL 9 better, BBS 7 worse, early CBC 15 worse (flat at ~13,600 since it 40), specimens 12 worse; priors ~17 better. Interim reading: exponent 1 helps survival but not the early-invasion data.
+- CRW1_J200 MID-RUN CHECKPOINT (it 130, 206,029.4; CBA_J200 final 206,024.4) [E, provisional]: D -.257 (exp 2: -.146), ETF 1910/1950/1966/2010 .96/1.01/1.10/1.35 (exp 2: .83/.88/.97/1.24), rise x1.41 (x1.49); GP .67/.75/.80/.94. Exponent 1 deepens the trough (more negative D = stronger classic trough = the target; I first misread this as a loss, user corrected 19:10) and lowers the ETF rise ratio, so both lead criteria improve. ETF lambda is higher in every era (open question: early East nearer replacement, yet early CBC and specimen terms are worse).
+- CBA_J330 (J330 final settings, ALL data incl. holdout rows, from NDF_J330) [E]: 206,097.7 (685 it). D -.185, ETF .78/.83/.90/1.23, rise x1.58; GP .56/.64/.67/.83; Mexico 82.3 of 126; floor-dominated 2010s cells 29% (2.9% of birds). All-data kernel matrix (D / rise): J330 -.185 / x1.58, J200 -.146 / x1.49, J110 -.177 / x1.53. 19:14 cpu2 queued CRW1_J330C (crowding exponent 1, from CBA_J330).
+- 19:40 TACC slot B: user asked for crowding exponent 1 as the default for the upcoming TACC run. Pushed overlays/ALL_J200NDF_crow1.json (= slot A overlay with population_model.reproduction.crowding_power 1), inits/CRW1_J200_latest.npz (local CRW1_J200 checkpoint, it 250, 206,022.9; md5 3cf4f8a6) and a new CURRENT_B.sh (J200, exponent 1; backup CURRENT_B.sh.bak_20261109_preCRW1). BUT slot B had already STARTED at 19:07 on the old script (J330, exponent 2, all data): refit took 488 s, HMC warmup at 26/300 after 15 min, 63-127 leapfrog steps at step size 5-9e-2, ~26-40 s/it. That is far better behaved than J200 (255 steps, step ~1e-3 to 1e-2). Switching the running job to exponent 1 means killing this chain inside the allocation; held for the user's decision.
+- FIN_J200_quarterC (J200, quarter K floor, all data incl. holdout, from CBA_J200) [E]: 206,014.2 (110 it), 10.2 BETTER than CBA_J200. D -.147 (-.146), rise x1.48 (x1.49), Mexico 85.6 (87.6); floor-dominated 2010s cells 18% (27%), 0.9% of birds (2.6%). Quarter floor now better on all three kernels (J330 +6.8, J110 +37.7, J200 +10.2) with D and inflation unchanged. CBA_J200 audit + Runge + summary done (CAND_viz/CBA_J200). 19:50 cpu3 queued CRW1Q_J200 (exponent 1 + quarter floor, from the CRW1_J200 it-280 checkpoint).
+- 19:52 user: "Cancel it and do the refit ... HMC is too expensive to do non-final versions. But let's see first." Stopped the J200 exponent-2 HMC sampler inside TACC reservation 3564773 (warmup ~80/300; job kept, CURRENT_A fell through to gpuworker). gpuq tasks (Laplace refits only, no HMC), crowding exponent 1 + quarter K floor (.01155), all data incl. holdout rows: CRW1Q_J200 (init local CRW1_J200 it-300 checkpoint, md5 5790e9fc), CRW1Q_J110 (init CBA_J110), CRW1Q_J330 (init CBA_J330; queued behind the first two). Overlays ALL_{J200,vlss,J110}NDF_crow1_quarter.json = the TACC final overlays with population_model.reproduction.crowding_power 1 and capacity_floor_internal .011552. Stale 11-08 tasks NDF2/NDF3 moved to gpuq/hold. Reservation 3564774 still runs the J330 exponent-2 HMC.
+- 20:08 user: "Fix P1 and P2. Interrupt the current HMC run on the other node to do it." + founder test, then "try ~500 instead of 1000". Stopped the J330 exponent-2 HMC sampler in reservation 3564774 (it was at warmup 76/300, already at 255 steps, step 2.7e-2 -- the early cheap iterations did not last, as the user predicted); node fell through to gpuworker and took CRW1Q_J330 + CRW1Q_J200_f500. CRW1Q_J200_f500 = CRW1Q_J200 with 1951 founders pinned at ~500 birds (log_inv_total ln(500/5600) = -2.4159; 0 = ~5,600 birds at the 40 M PIF bridge, from NDF_J200). P1: final fits add --drop_pseudozeros. P2: subagent building v2 inputs (inputs_shape/*_vlF_nativeMX_v2) with the v1 recipe on local cores 24-31. DECISIONS.md P1/P2 moved to Resolved.
+- 20:10 user: "You can also interrupt the local HMC and exploit the local resources." Stopped local HMC_L1 (J200 exponent 2, old data; warmup ~196/300 after ~11.7 h). GPU lane now runs CRW1Q_J200_f1000 (founders ~1,000 birds, log_inv_total -1.7228; brackets TACC's ~500).
+- TACC CRW1Q refits (crowding exponent 1 + quarter K floor, all data incl. holdout rows; Laplace, A100) [E]:
+  - J200 (from CRW1_J200 it-300): 205,987.5 (1338 it) = 36.9 better than CBA_J200 (exp 2, standard floor) and 26.7 better than FIN_J200_quarterC (exp 2, quarter). D -.259 (CBA -.146), ETF .94/1.00/1.09/1.32, rise x1.40 (x1.49); GP .66/.75/.80/.93; Mexico 83.7 of 126 (87.6); floor-dominated 2010s cells 20% / 1.2% of birds.
+  - J110 (from CBA_J110): 206,098.5 (1357 it) = 47.5 better than CBA_J110. D -.331 (-.177), ETF 1.11/1.22/1.29/1.58, rise x1.41 (x1.53); GP .72/.80/.85/1.12; Mexico 95.1 (98.2); floor-dominated 27% / 1.9%. Flag: eastern potential lambda LEVEL is high on J110 (1.11 already in 1910, 1.58 in 2010).
+  - Allee-dead share not yet measured (needs the GPU render). J330 still running.
+- CRW1Q_J200_f1000 (J200, exponent 1 + quarter floor, all data, founders ~1,000 birds; local GPU, from CRW1_J200 it-280) [E]: 205,926.4 (527 it) = 61.1 BETTER than founders ~5,600 (TACC CRW1Q_J200 205,987.5). D -.285 (-.259), ETF 1.01/1.07/1.14/1.34, rise x1.32 (x1.40); Mexico 82.8; floor-dominated 18% / 1.3%. Fewer founders fit better and strengthen the trough. Validation renders take ~3-4 min (NDF_J200 07:25-07:28), not 20-40 as I said; TCRW1Q_J200 render fell back to CPU (GPU full).
+- Allee-dead (exponent 1 + quarter floor, TACC fits) [E]: J200 0.8% (15 of 1822 suitable; GP 10), J110 1.5% (33 of 2186; GP 20); vs exponent 2 quarter floor LB1 0.8% / LB3 1.1% and standard floor LC19 0.1%. Exponent 1 leaves J200 unchanged and raises J110. 20:35 GPU queued CRW1Q_J200_f280 (founders ~280, documented) and CRW1_J200_f1000 (exponent 1, STANDARD floor, founders ~1,000: does the quarter floor still earn its Allee-dead cost?).
+- 20:45 user (validation maps of TCRW1Q_J200 / J110): "No obvious problems that I can see. The J110 is problematic but in the ways we know and understand. The J200 looks extremely plausible."
+- TACC CRW1Q_J330 (exponent 1 + quarter floor, from CBA_J330) [E]: 206,096.0 (464 it), only 1.7 better than CBA_J330 (206,097.7). D -.268 (-.185), ETF .90/.96/1.04/1.35, rise x1.49 (x1.58); GP .60/.67/.72/.89; Mexico 77.2 (82.3); floor-dominated 17% / 1.1%. Lambda levels below J110's, as G15 predicts, but not below J200's (.94/1.32).
+- TACC CRW1Q_J200_f500 (founders ~500) [E]: 205,905.0 (828 it) = 21.4 better than founders ~1,000 and 82.5 better than ~5,600. D -.300, ETF 1.03/1.08/1.15/1.32, rise x1.28; Mexico 84.5; floor-dominated 19% / 1.3%. Founder trend (J200): 5,600 -> 1,000 -> 500 = 205,987.5 -> 205,926.4 -> 205,905.0; D -.259 -> -.285 -> -.300; rise x1.40 -> x1.32 -> x1.28. ~280 running on the local GPU.
+- 20:50 TACC gpuq: CRW1Q_J330_f500, CRW1Q_J110_f500, CRW1_J200_f500 (exponent 1, STANDARD floor, founders ~500: does the quarter floor still earn its Allee-dead cost?). Local CRW1_J200_f1000 moved to hold (superseded).
+- 20:55 user: "We finally found the other lever, and it is very obvious in retrospect. The massively inflated founder pop was suppressing early growth rates in the core territories." Mechanism [likely]: a 10-20x founder pulse puts too many birds in the East early; to keep early eastern counts from overshooting, the fit holds early eastern lambda down, and later data then force it up = inflation. Smaller founders let early lambda be higher (ETF 1910 .94 -> 1.01 -> 1.03 for 5,600 -> 1,000 -> 500) while 2010 stays ~1.32.
+- CRW1Q_J330_f500 FALSE STOP (4 it, 210,514.8; start 231,205.6 after the one-jump founder cut 5,600 -> 500); CRW1Q_J110_f500 386 it 206,118.0 (19.5 worse than ~5,600; start 332,423 -> likely a worse basin). Not interpretable. Queued restarts (CRW1Q_{J330,J110}_f500r) and staged f1000 fits (CRW1Q_{J330,J110}_f1000; f500 from those next).
+- CRW1_J200_f500 (exponent 1, STANDARD floor, founders ~500, from CRW1Q_J200_f500) [E]: 205,921.5 (377 it) vs quarter floor 205,905.0 -> quarter 16.5 better (was 26.7 better at ~5,600 founders; 10.2 under exponent 2). Readout pending.
+- TCRW1_J200_f500 (exponent 1, STANDARD floor, founders ~500) readout [E]: D -.300, ETF 1.03/1.07/1.15/1.32, rise x1.28 -- identical to the quarter floor; Mexico 85.5 (84.5); floor-dominated 2010s cells 28% / 3.1% of birds (quarter: 19% / 1.3%). So at ~500 founders the floor choice is fit (quarter +16.5) and floor reliance vs Allee-dead cells (quarter 0.8%, standard ~0.1%), not trough or inflation. User 20:58: founders may have been inflated because the right mode was hard to find; records: age_forward.py allee_exempt_years docstring (run_17 probe: the fit manufactured founders to clear the cell-averaged Allee threshold; saddle with corner modes). CAUTION: bird numbers depend on the bridge -- GRID54 step 32 (E063 occupancy convention) gives 102.8 birds per founder unit (log_inv_total 0 = ~103 birds), the PIF 40 M bridge (abs_calib_final) gives ~5,600; reconcile before quoting absolute founders.
+- CRW1Q_J200_f280 (founders ~280, documented; local GPU, from f1000) [E]: 205,951.0 (650 it) = 46.0 WORSE than ~500 (205,905.0). D -.308, ETF 1.05/1.10/1.17/1.32, rise x1.27; Mexico 82.1. Founder optimum lies between ~280 and ~1,000 (PIF-bridge birds). TACC: CRW1Q_J110_f500r restart = 206,117.99 (unchanged: a real local optimum, 19.5 worse than ~5,600 founders on J110); CRW1_J330_f500 210,594.9 (same one-jump false stop as CRW1Q_J330_f500); CRW1_J110_f500 206,133.7. 20:57 local GPU: FREE founders (log_inv_total unpinned, prior median 5.447 units / log sd 2) J200 exp1 + quarter, from the f500 fit with log_inv_total injected at ln(500/5600) (first start without it was aborted: the init lacked the pinned site, so it would have started from a random draw).
+- FIN_J110_quarterC (J110 exp 2, quarter floor, all data, from CBA_J110) [E]: 206,112.6 (278 it) = 33.4 better than CBA_J110; D -.167, rise x1.53 (unchanged). 21:01 cpu0: stopped CRW1_J110C (superseded by the TACC runs; renamed aborted_CRW1_J110C_superseded) and queued CRW1Q_J110_ffree: free founders from J110's own ~5,600-founder mode (log_inv_total 0), so the founder number moves smoothly instead of the one-jump cut that trapped CRW1Q_J110_f500.
+- TACC CRW1Q_J330_f1000 (staged founders ~1,000, from CRW1Q_J330) [E]: 206,085.2 = 10.8 better than ~5,600 (206,096.0). J330 also prefers fewer founders. 21:06 queued CRW1Q_J330_f500s (from f1000) and CRW1Q_J330_ffree (free founders, init f1000 + log_inv_total ln(1000/5600)).
+- TACC [E]: CRW1Q_J330_f500r (restart after the one-jump false stop) 206,107.2 -- worse than ~5,600 (206,096.0) and ~1,000 (206,085.2): trapped basin, superseded by the staged f500s. CRW1Q_J110_f1000 (staged) 206,116.0 = 17.5 WORSE than ~5,600 (206,098.5): J110 prefers MORE founders, consistent with G15 (a short kernel needs help spreading). Local J200 free founders at it 430: 205,902.6 (below the ~500 pin's 205,905.0). 21:11 TACC queued CRW1Q_J110_ffree (from its ~5,600 fit) and CRW1_J200_ffree (standard floor, free founders).
+- Local CRW1Q_J200 (exp1 + quarter, founders ~5,600, from CRW1_J200 it-280) [E]: 206,001.5 (173 it, early relative-reduction stop) vs the TACC run of the same setting 205,987.5 -- superseded. cpu3 (cores 24-31) left free for the v2-input agent, which builds on those cores.
+- TACC [E]: CRW1Q_J330_f500s (staged from f1000) 206,105.7 = 20.5 worse than ~1,000 -> J330 optimum near ~1,000 (pinned grid). CRW1Q_J330_ffree STALLED at it 3 (206,088.3 = the f1000 point + 3.1 founder-prior penalty; grad_l2 450, grad_max 141) -- not an estimate. Queued perturbed restart CRW1Q_J330_ffree_p05 (--perturb .05 --seed 101).
+- CRW1Q_J200_ffree (J200 exp1 + quarter, FREE founders, from the ~500 fit) [E]: 205,902.5 (490 it; includes the founder prior term) -- founders log_inv_total -1.688 = ~1,035 birds (PIF 40 M). D -.293, ETF 1.02/1.08/1.14/1.33, rise x1.30; Mexico 85.0; floor-dominated 19% / 1.3%. The pinned ~1,000 fit (205,926.4, from the CRW1_J200 checkpoint) sat in a worse basin; pinned-founder objectives mix founder effect with basin. Free estimates so far: J200 ~1,035; J330 pinned optimum ~1,000. Full validation render queued (GPU).
+- TACC CRW1Q_J110_ffree (free founders from its ~5,600 fit) [E]: 206,100.2 (58 it; = pinned 206,098.5 + founder prior) -- founders stayed at log -0.009 = ~5,550 birds (PIF). With the staged f1000 / f500 both worse (17.5 / 19.5), J110 prefers ~5,600 founders (G15: short kernel needs help spreading). 58-iteration stop: check the gradient before calling it an optimum.
+- Local CRW1Q_J110_ffree (same setting as the TACC run) [E]: 206,100.5 (16 it), founders log -0.0003 = ~5,600 -- agrees with TACC (~5,550). 21:20 stopped superseded local CRW1_J200 / CRW1_J330C (exp1, standard floor, ~5,600 founders; renamed aborted_*_superseded) to free cores 8-23 for two agents: Runge binary / Runge-vs-lambda / era-change panels (cores 8-15) and habitat interpretation + analogue species (cores 16-23). User 21:19: binary Runge yes; 'difference' = Runge C vs the lambda-based measure, plus between-era change; habitat interpretation yes.
+- 21:22 user: founder number is chosen on PLAUSIBILITY, not fit; J110's ~5,600 is implausible (10-20x the 280-560 band on the PIF bridge) -> not adopted; one plausible pin (working ~500) on every kernel, J110's fit cost at that pin is kernel sensitivity (G15). Open: reconcile the PIF vs E063 bird bridges (~50x apart) before the final pin.
+- BIRD-BRIDGE RECONCILIATION (21:40; PIF handbook v3.1, Will et al. 2020, PIF Tech. Pub. 7.1, p. 6 model, p. 10-11 adjustments) [E for the arithmetic, likely for the attribution]:
+  PIF: Population = (count / area sampled) x region area x pair x time-of-day adjustments, area sampled = 50 x pi x D^2 with D one of seven species classes (50-400 m; p. 10: "if Detection Distance is halved, the population estimate is quadrupled"). Our PIF-total bridge (.799 birds/km2 per mean-route count at 40 M) implies pair x time = 1.96 if D = 125 m (D = 80 m -> .80, impossible; D = 200 m -> 5.0, implausible), so the 40 M total is consistent with a 125 m class and pair x time ~2. House Finch's database row (D, pair, time) could not be fetched (popest.php 404; database page JS-only) -- still to confirm.
+  The route-sampling convention (GRID54 ladder step 32; 102.8 birds per founder unit) uses the BBS 400 m protocol radius with detection .5: .0796 birds/km2 per route count, 10.0x below PIF -- the whole factor is the radius ((400/125)^2 = 10.24); its detection .5 and PIF's pair x time ~2 cancel.
+  Chain to the 54x founder gap (5,600 vs 102.8 at log_inv_total 0): radius 10.2 x typical->mean route 2.04 (step 32 used the typical-route q50 scale) x release-year standing stock vs pulse 1.57 (.054 vs .0343 model units) / release-cell land fraction .647 (abs_calib_final multiplies by the full 2,916 km2 cell; step 32 used land area) = 50.9x.
+  Verdict: the radius is the step-32 error (a protocol maximum is not the effective sampled area); typical->mean is also a step-32 omission; the land-fraction factor is an error in MY founder readout (birds live on land). Corrected PIF founders: old pin ~3,600 (not 5,600); the ~500 pin ~320; ~1,000 pin ~650; J200 free ~670. Band 280-560 -> the working pin should be re-stated in land-corrected birds (~500 PIF-readout = ~320 birds, inside the band).
+- TACC [E]: CRW1_J200_ffree (standard floor, free founders) 205,919.3 (quarter-floor free 205,902.5 -> quarter 16.8 better). CRW1Q_J330_ffree_p05 208,268.1 (perturbation .05 too large / unconverged; moot now that founders are pinned by plausibility).
+- 21:55 Runge source-sink panels 23c/23d/23e added to the standard suite (scripts/viz/process_diagnostics.py: runge_binary_figure, runge_vs_lambda_figure, runge_era_change_figure, lambda_era_fields; called from run_process_diagnostics and scratchpad runge_audit/render_runge.py). Same eras, non-pulse years, C and displayed cells as 23. Near-1 band |C-1| <= .05 drawn grey (23c) / "fragile" (23e). Two lambda measures in 23d: (a) fig 07's own source/sink rule = fold viability (positive local equilibrium exists, allee_viability on era-mean Sa/Sj/Fmax/K), now per Runge era (23_lambda_era_fields.npz; the 2010-25 mask reproduces 07_source_sink_fields.npz source_mask exactly, 0 mismatched cells on all three fits); (b) lambda_loc = no-dispersal local breeder replacement at the actual density (budget local_breeder_replacement, breeder-weighted) -- like-for-like with C, so C - lambda_loc is dispersal alone. Rendered for TCRW1Q_J200, NDF_J200, CRW1Q_J200_ffree (CPU, no fitting) [E]:
+  - Binary C: source = 20-35% of shown cells but 50-68% of breeders (sources are the dense cores, sinks the sparse periphery); 38-51% of breeders sit within .05 of C = 1, so most of the binary map is fragile. TCRW1Q: source breeder share .68 / .54 / .62 (1966-93 / 1994-2009 / 2010-25); ETF .92 / .39 / .62, GP .57 / .53 / .56, West .65 / .60 / .64.
+  - C vs fold rule: fold calls ~88-93% of breeders source vs C's 50-68%; disagreement is one-sided -- C < 1 in viable cells = 21-40% of breeders (ETF 55% in 1994-2009), C > 1 in non-viable cells <= 1.4% of breeders. About half of these disagreements have C within .05 of 1. Mechanism [established, by definition]: the fold rule asks whether habitat could hold a closed population, C asks whether the birds there replace themselves given where their young actually go; viable cells at/above their own equilibrium, or exporting young into sink habitat, have C < 1 (pseudo-sink / habitat-vs-flow). Which of the two dominates per region [likely: density near K plus export to sparse periphery; unknown split].
+  - C vs lambda_loc: agree on 93-98% of breeders; disagreements are 75-97% within .05 of C = 1. Breeder-weighted C is BELOW lambda_loc in every era and region (all -.02 to -.03; ETF 1966-93 1.23 vs 1.27): dispersal costs breeders net [established as accounting: C - lambda_loc contains only movement; which movement term -- journey mortality vs settling into worse/denser cells -- unknown].
+  - Era change: 1966-93 -> 1994-2009 the ETF flips -- 322 of ~810 ETF cells source -> sink (153 outside the near-1 band), breeder-weighted dC -.31 (GP -.03, West -.01); 1994-2009 -> 2010-25 almost no robust switches (2-9 cells), ETF partly back (75 sink -> source, all fragile; dC +.03-.04). Mechanism [likely]: end of the eastern growth phase (cores reaching K, C -> 1) plus the 1994 mycoplasmal epizootic; not separated here. All three fits agree to ~.03 on every share.
+  - Panels: CAND_viz/<fit>/map_diagnostics/23c_runge_binary.png, 23d_runge_vs_lambda.png, 23e_runge_era_change.png (+ .json each).
+- 21:50 user: the "~1,000" pin (~650 land-corrected birds) "is still reasonable, and gives better estimates for most conditions, including the realistic movement condition" -> working founder pin log_inv_total -1.7228 on all kernels. User: 1951 is also justified because the model is very sensitive to founder size and the 1951 estimate is more stable. Recorded as CONSIDERATIONS G16.
+- 22:05 user: 'I'm not a fan of the # of allee dead cells' -> clean FLOOR COMPARISON at final settings (exponent 1, founders pin -1.7228 = ~650 birds, all data): FC_{J200,J330,J110}_{Q,S} on TACC gpuq (inits: J200 Q local CRW1Q_J200_ffree, J200 S CRW1_J200_ffree, J330/J110 from their f1000 fits). Local fc_post.sh pulls each, runs readout + full validation suite (incl. Runge 23-23e) + Allee-dead, cores 8-15.
+- (11-09) FIELD54 v2 INPUTS BUILT (decision P2; local CPU 24-31, nice 10; no fits, nothing pushed to TACC) [E]: the exact v1 chain with only the v2 cube / v2 production input swapped in. (1) k_inputs_local.sh recipe per arm (kernel_sens.py overlay on the TACC v2 prod overlay, which differs from v1 only in cube / paths / output names; code_bc path features --land-share-floor 1e-4 on cube_field54prod_v2_ema_s64, md5-verified mirror; snap_d0e59ff ingest; stage-F check; derive 1951) -> grid54/kernel_sens_v2/{J330,J200,J110} (juv 330/200/110, adult 100); (2) J330 parent = derive of the v2 PRODUCTION input (inputs/established1951_v2), as v1 used the v1 production input; (3) build_vl.py --land_share_floor 1e-4 (b 41.056 / 24.937 / 13.715, JAX x64, main-checkout integrate_paths); (4) native_hull_build.py build --cutoff 1970 (no absence rebuild: the absence file does not depend on the states). Outputs: inputs_shape/{established1951, J200_established1951, J110_established1951}_vlF_nativeMX_v2 (intermediates *_vlF_v2). Timing: 18-22 min per arm for (1), ~10 min per arm for (3)+(4); 93 min total, sequential.
+  Checks: local v2 J330 vs the TACC v2 production input: 42 metadata keys identical (only the juvenile kernel stack / edge correction differ, float32 rounding, as the v1 control), Z_gathered identical, Z_disp 179 / 51,816 pairs > 1e-5 (max 5.2e-5, floor pairs only; v1 control 180 / 4.7e-5); raw path files vs TACC latent_avian_paths_field54prod_v2_ema_s64 (6 sampled years) on land max 3.3e-5, 82% of land values bit-identical (off-land fill values differ; unused). build_vl parent validation as v1 (max |dZ| 5e-5 J330 / J200; 8.4e-3 J110 at one cell, v1 8.7e-3). Hull edit identical (299 cells seeded, 228 pseudo-zero rows dropped).
+  v2 vs v1 final inputs (all three kernels alike): metadata differs only in ingest_id, z_gathered_path, z_kernel_contract (DESK checkpoint / basis dir), path_feature_meta (build_id / contract), native_hull_variant.source; kernels, edge corrections, observations, initpop identical. Z_gathered max |dZ| .115, median .0036; Z_disp max .110, median .0027 (|z| ~ .8). EVERY land cell moves (> .01 in 219 / 219 coastal cells and 4,099 / 4,099 others); per-cell max |dZ| median .0267 inside the 219 coastal cells vs .0267 outside; 3-4 of the top-50 cells are coastal (5% of land is coastal). Mechanism: [E] the coastal climate fix is not distinguishable from the change everywhere else; [L] the v2 DESK retraining (GPU nondeterminism) dominates the cube difference, the coastal signal sitting inside that noise. Records: grid54/sandbox/KSENS_local_v2/VALIDATE_*.json, J330_paths_vs_tacc_land.json, kernel_sens_v2/*/CHECK.json.
+- 22:15 v2 inputs validated by the subagent (see its [E] entry): J330 v2 matches TACC production v2 to float32; native edit identical; v2-v1 change uniform (coastal median per-cell max |dZ| .029 vs .028 elsewhere). Pushing inputs_shape/*_vlF_nativeMX_v2 to TACC (rsync -L, md5-verified). Final refits on v2 + --drop_pseudozeros follow once the floor is chosen.
+
+## 2026-11-09 ~22:15 CST -- habitat interpretation for the paper: which covariates drive the finch's habitat change, and which species share its Z response (fit CRW1Q_J200_ffree)
+Outputs: /mnt/e/Datasets/houfin/grid54/sandbox/CAND_viz/CRW1Q_J200_ffree/habitat_interp/ (A1-A3, B1-B3 PNGs; A_*.json, B_*.json, B_species_similarity.csv). Code: scratchpad habitat_interp/ (desk_cf.py, finch_habitat.py, attrib_a.py, attrib_a2.py, cov_change.py, crop_test.py, analogues_b.py). Staged copies of the production DESK model, field params, coord_code and states (v1): /mnt/e/Datasets/houfin/grid54/sandbox/habitat_interp_stage/. Diagnostics only, no fits. Considerations: M6, M11/M17 (correlation = predictability, not cause), M14, M25, M26, M31, G3/G4, sedentary first.
+- What existed: 06a/06b only map the Z dim with the largest Z.beta per cell (Z_0, the community-level dim, almost everywhere), so they cannot say what changed. 05c/05d attribute d lambda to Z dims (Z_6, Z_39, Z_0), not to covariates. No covariate attribution and no species comparison existed. Prior: GRID54_Z_EAST_ATTRIBUTION_2026-10-30 (Z's eastern change is shared with resident species; the finch dims move feeder/synanthrope species), DIGEST E035f/g, E039m, E041 (DESK's post-1950 movement is mostly the near-uniform land-use management trend: partly intensification, partly clock).
+- Chain [E, verified]: Z = field_d(D = EMA of production DESK raw); the time-varying part is A0 (D_ema - Dbar) + R(s,t), where R is the observation-anchored space-time field and reads no covariate. Re-running DESK on the copied states reproduced the TACC raw/EMA cubes to 1.5e-4 (CPU vs GPU). The field cube equals the model's Z_gathered exactly. The finch's potential lambda, rebuilt from w_env + alphas, matched 07 lam_fundamental_modern to 1e-7 after the 3 occupied-centring offsets were recovered.
+- Method A: counterfactual covariates pushed through DESK -> EMA -> A0; the true mapping is affordable (20 s per 124-yr pass). Families:
+  - urban/people: HYDE 3 + BUI 7 + LUH urban;
+  - land cover: 19 LUH class fractions;
+  - farm management: 13 fertilizer/irrigation/harvest/flood channels;
+  - temperature: 168 climate channels;
+  - moisture: 72 channels (PPT, PAS, CMD, CMI, Eref, RH; M25: Eref and CMD are partly thermal).
+  Each family is held at its per-cell baseline-era mean from that era on. Attribution is a 2-point Shapley value (mean of remove-one and solo), on era-mean Z, with equal cell weights. Regions are CEC Level I (West = L-I 6, 7, 10-13).
+- Result A [E], mean change in potential lambda, 1902-15 -> 2010-25 (release era 1940-55 -> 2010-25 in brackets):
+  | region | total | obs. field R | covariates | urban | cover | management | temp | moisture |
+  |---|---|---|---|---|---|---|---|---|
+  | E. Temperate Forests | +.387 [+.303] | -.131 [-.107] | +.518 [+.410] | +.083 [+.045] | +.097 [+.070] | +.370 [+.312] | +.030 [+.021] | -.066 [-.042] |
+  | Great Plains | +.361 [+.287] | -.118 [-.136] | +.478 [+.423] | +.080 [+.030] | -.013 [-.026] | +.398 [+.400] | -.011 [+.021] | +.024 [-.003] |
+  | West | +.248 [+.186] | -.161 [-.206] | +.410 [+.392] | +.082 [+.049] | -.012 [-.028] | +.332 [+.357] | +.010 [+.021] | -.004 [-.007] |
+  - Management is 71-95% of the covariate-driven rise in every region; urban 7-20%; land cover up to 19%, in the ETF only.
+  - Climate is small: temperature <= 6%, moisture -13 to +5%. Interaction residual <= .004.
+  - The capacity manifold H_k ranks the families the same way.
+  - R pulls habitat down everywhere (-.11 to -.21).
+- Management sub-families [E]:
+  - Fertilizer is essentially all of it (ETF +.369, GP +.400, West +.331). Irrigation is <= .005 and harvest/flood ~0, so the M31 irrigation defect does not reach the finch.
+  - Clock test (M26: family set to baseline + its continental land-mean change): the uniform part alone gives 77% / 76% of the management effect in the ETF, 92% / 96% in the GP and 121% / 125% in the West.
+  - Fertilizer change is 85% uniform (~2.3-2.6 training SD everywhere).
+  - Cropland test (E035g rule): in the ETF the effect scales with cropland (corr .66 / .70; the least-cropped third gets .56 / .42 of the typical effect). The GP shows no scaling (-.12). West cells with ~1% cropland get .75 of the typical effect.
+- Reading A:
+  - [established, for this model] On the covariate side, the finch's habitat rise since 1902 and since the release is almost entirely DESK's reading of the LUH3 fertilizer trend. Urbanization is a distant second and climate barely moves it.
+  - [likely] In the ETF this is partly real habitat linked to intensification (it scales with cropland, as in E035g). In the GP and West it acts as a continent-wide clock: DESK turns a near-uniform time signal into place-specific Z change, and the finch's weights read that change as better habitat. Same mechanism as DIGEST E039m/E041.
+  - [unknown] Whether the finch truly tracks fertilizer-era farmland (e.g. seed supply) or the trend stands in for other post-1950 change (feeders, suburban growth not captured by HYDE/BUI). Cheapest test: re-run this counterfactual on the E041 static-management DESK twin.
+  - Paper implication: "habitat improved" means, mechanistically, that the community model's management/intensification axis rose.
+- Method B: no per-species response to Z exists. Z is a Nystrom map of community Ruzicka similarity; DESK and the field carry no species loadings. Cheapest route, implemented: a ridge readout of log1p(54 km cell-year mean BBS count) on the 64 production Z dims, fitted on MODERN years only (2006-25), so it never sees temporal change, for the 369 non-sealed species in the desk_tempho_1995_s1 cache.
+  - Ridge strength is shared across species and chosen by 5-fold spatial-block CV (lambda 340; mean CV R2 .44); 192 species have CV R2 >= .2.
+  - Spatial similarity = correlation over land cells with the finch's modern potential lambda. Change similarity = correlation with its 1902-15 -> 2010-25 change in lambda, via the readout's projection of the Z change.
+  - Sanity check: the finch's own BBS readout correlates .74 with its model lambda (CV R2 .56).
+- Result B [E]:
+  - Top 15 spatial analogues: Mourning Dove .72, House Sparrow .66, European Starling .57, Barn Swallow .51, Brown-headed Cowbird .50, Field Sparrow .50, Red-tailed Hawk .49, White-breasted Nuthatch .46, Killdeer .45, Gray Catbird .44, Red-headed Woodpecker .42, Eastern Towhee .41, Eastern Wood-Pewee .40, Blue Grosbeak .38, Common Grackle .38. All are common-tier.
+  - Sedentary top: Mourning Dove, House Sparrow, White-breasted Nuthatch, Red-headed Woodpecker, Rock Pigeon, Tufted Titmouse.
+  - Bottom: Hermit Thrush -.67, Common Loon, Gray Jay, Lincoln's Sparrow, Swainson's Thrush, Tennessee, Mourning and Magnolia Warblers, Northern Waterthrush, Golden-crowned Kinglet (boreal conifer birds).
+  - Top change analogues: Starling .55, Downy Woodpecker .47, Barn Swallow .46, Red-tailed Hawk .45, Blue Grosbeak .41, Wood Thrush .41, American Goldfinch .40. Sedentary: Downy Woodpecker, American Goldfinch, Carolina Wren, White-breasted Nuthatch, Carolina Chickadee, Tufted Titmouse.
+- Enrichment [E]: a-priori synanthropes, the 9 non-sealed ones (Rock Pigeon, House Sparrow, Starling, Mourning Dove, Robin, Grackle, Barn Swallow, Purple Martin, Blue Jay). Sealed and excluded: Crow, Chimney Swift, Mockingbird, Cardinal, Collared-Dove, House Wren. Null: 20,000 tier-matched random sets.
+  - Spatial: mean .41 vs null .06 +- .11, p = .0001 (ranks 1, 2, 3, 4, 15, 22, 28, 50, 114 of 192).
+  - Change: .21 vs .02 +- .08, p = .010; release-era change p = .039; capacity H_k p = .0007.
+  - Continuous urban-tolerance index (species_similarity.csv): Spearman .51 spatial / .53 change (n 180, permutation p < .0002); sedentary only .31 / .55 (n 53).
+- Trends [E]: species present in the ETF (presence >= .05, n 87); observed change 1966-75 -> 2010-20 over 587 cells surveyed in both eras.
+  - The finch rose +1.03 log1p.
+  - Its top-15 spatial analogues averaged -.15 (p(random 15 >= top 15) = .92). House Sparrow -1.44, Grackle -1.14 and Starling -.53 fell; Mourning Dove +.44, Nuthatch +.49 and Barn Swallow +.32 rose.
+  - Spatial similarity does not predict the eastern trend (corr -.17; sedentary common -.24, n 16).
+  - Change similarity does (corr .22 all; .58 sedentary common).
+  - The readout-projected Z change predicts it best (corr .91 all, .96 sedentary common): Z's eastern change is shared community change, as GRID54_Z_EAST_ATTRIBUTION found.
+- Reading B:
+  - [established] The finch's fitted habitat resembles the habitat of human-associated, open/edge, feeder and farmland species. It is strongly enriched for synanthropes and is the opposite of boreal conifer birds.
+  - [established] The species whose Z-projected change matches the finch's are feeder/edge residents and farmland/edge migrants, and their observed eastern trends rose (sedentary common corr .58).
+  - [established] The finch's +1.03 eastern rise exceeds every analogue's. The old-world synanthropes that share its spatial habitat declined in the East, so spatial habitat likeness does not carry the eastern gain. The gain runs through the change axis: the fertilizer/management-driven Z change of part A.
+  - [likely] The finch's habitat-change signal is the same Z change that tracks the rise of feeder-visiting residents (Downy Woodpecker, Goldfinch, Carolina Wren, Titmouse, Nuthatch). That is a habitat-like reading (M6: shared with co-occurring residents), not proof of cause (M11/M17).
+  - [unknown] Whether feeders, suburbanisation or farmland intensification is the real driver. No covariate measures feeders, and the management trend may proxy for any of them.
+  - Caveats: observer turnover inflates uncentred shared change (M3). The readouts are linear in Z, while the finch's lambda is nonlinear. The synanthrope list is small (9) and all common-tier, and the sealed urban species are absent.
+- 22:25 user: launch the frozen-management DIAGNOSTIC (all management + secondary-land age frozen, E041 recipe, on v2 states) and keep the e4 observation-anchored field step. Subagent running the chain (DESK -> e4 -> Stage F -> inputs -> J200 refits both floors vs FV2_J200_*). Also queued on TACC: FINAL v2 candidates FV2_{J200,J330,J110}_{Q,S} (v2 inputs, --drop_pseudozeros, exponent 1, founders ~650 birds, inits FC_*).
+- FLOOR COMPARISON at final settings (exponent 1, founders ~650 birds, all data, v1 inputs) [E]:
+  | kernel | quarter: obj / D / rise / Allee-dead / floor birds | standard: obj / D / rise / Allee-dead / floor birds |
+  | J200 | 205,899.5 / -.293 / x1.30 / 1.1% (20; GP 11) / 1.3% | 205,916.3 / -.293 / x1.31 / 0.3% (6; GP 3) / 3.1% |
+  | J330 | 206,085.2 (3 it: stalled at its init) / -.271 / x1.46 / 1.0% (17) / 1.1% | 206,059.5 (1676 it) / -.281 / x1.44 / 0.2% (3) / 2.3% |
+  | J110 | 206,109.8 / -.357 / x1.36 / 1.5% (33) / 1.9% | 206,118.4 / -.353 / x1.36 / 0.7% (16) / 4.1% |
+  Standard floor: same trough and inflation, 3-5x fewer Allee-dead cells, fit cost 16.8 (J200) / 8.6 (J110); on J330 the standard fit is better (the quarter run stalled at its init). Validation suites: CAND_viz/FC_<kernel>_<Q|S>.
+- 22:15 STATIC-MANAGEMENT DIAGNOSTIC (subagent; not production) -- design [E]:
+  - Frozen (E041 mechanism, static_channels.py luh_mgmt + luh_secage, but written to disk as states_v2_staticmgmt so DESK, the cube export and everything downstream see the same inputs): each cell's own 1966-2025 mean in every year 1902-2025, masks kept. 21 of the 33 LUH3 channels: fertl_c3ann, fertl_c3nfx, fertl_c3per, fertl_c4ann, fertl_c4per; irrig_c3ann, irrig_c3nfx, irrig_c3per, irrig_c4ann, irrig_c4per; fharv_c3per, fharv_c4per; flood; pltns_wdprd; prtct_pltns, prtct_primf, prtct_primn, prtct_secdf, prtct_secdn; secma (secondary mean age), secmb (secondary mean biomass, same family). Dynamic: the 12 class fractions, climate, HYDE, BUI.
+  - Chain = v2 production exactly except the states dir and the output root: field54_desk prepare --states states_v2_staticmgmt (config diff vs v2 asserted to be paths only) -> 2-epoch smoke -> DESK 500 fixed epochs seed 1 -> EMA cube -> e4 field (DWIN=ema, lam_lap .5 / lam_u 1e-4; the observation-anchored community-change calibration) -> Stage F field54prod_v2_staticmgmt_ema -> local kernel arms (build_v2 recipe) -> FV2_J200NDF_Q/S refits (input_dir only) vs FV2_J200_Q/S.
+  - TACC gpuq task 20_staticmgmt_desk_chain.sh queued 22:13 (root research/field54/runs/field54_prod_v2_staticmgmt; states processed/field54/states_v2_staticmgmt; log research/field54/staticmgmt/TIMINGS.log).
+- 22:45 v2 FINAL FITS FIRST PASS [E]: the v2 inputs move the start objective ~206k -> ~270k (Z changes everywhere). J110 converged (Q 206,104.8 / 1175 it, D -.342, rise x1.28, Allee-dead 1.8%; S 206,147.6 / 638 it, D -.359, x1.28, 0.7%). NOT converged: FV2_J200_Q maxiter 3000 at 206,041.5 (grad_l2 1.3e7); FV2_J200_S still at it 2820 (205,957); FV2_J330_Q / _S relative-reduction stalls at 210,562 / 211,308 (D -.17 / -.13 -- meaningless until converged). Queued TACC restarts FV2r_{J200,J330}_{Q,S} (--maxiter 6000) and local perturbed restarts FV2p_J200_Q (GPU), FV2p_J330_S (cpu0), FV2p_J330_Q (cpu1). Told the staticmgmt agent to init/compare against FV2r_J200_*.
+- Runge flow check (CRW1Q_J200_ffree, 2010-25, occupied cells; per breeder) [E]: clear sources C>1.05 (354 cells, 32% of breeders): retained .86, export .24, immigrant .15, net +.08; near 1 (942 cells, 49%): retained .80, export .21, immigrant .20, gross .41, net +.006; clear sinks C<.95 (2,271 cells, 19%; only 25% fold-viable): retained .60, export .24, immigrant .39, net -.16. Gross exchange ~.4-.6 per breeder everywhere; C-1 tracks net export (r .998) and own-vs-neighbourhood (7x7) density contrast (r .57). Supports [likely->established for this fit]: near-1 cells are large two-way exchanges that net to ~0; C departs from 1 where density changes within the kernel's reach.
+- 22:45 STATIC-MANAGEMENT chain progress [E]: states_v2_staticmgmt built on the GPU node in 145 s and verified (the 21 channels are exactly constant in time per cell; the other 12 LUH3 channels and all other streams bit-identical; NaN masks kept). The prepared DESK config differs from v2 production in 17 leaves, all paths (states dir, run root); no setting changed. 2-epoch smoke passed (losses 2.33 -> 2.02, same as v2's smoke). DESK training started 22:38, ~11 s/epoch while sharing the A100 (expect ~95 min). Per the coordinator: the refits init from and are compared against the restarted v2 fits FV2r_J200_{Q,S} (the first FV2 passes did not converge), with --maxiter 6000 and up to two automatic restarts while unconverged.
+- 22:52 user: re-check D6 (theta = 0) on the J200 quarter run: free dd_survival_share (Beta(1,1)), start .5. Base FC_J200_Q (v1 inputs, exp 1, founders ~650, all data; 205,899.5). TACC gpuq 05_FC_J200_Q_theta (front of queue) + local twin on cpu3.
+- 22:50 v2 start breakdown [E]: at v1 params the v2 inputs blow up range absences (J200 20.9 -> 28,815.9; J330 41 -> 31,236), CBC (13.6k -> 25.6k) and BBS (+23k). FV2r_J200_Q restart did not move (206,041.47; vs v1 FC_J200_Q 205,899.5: CBC +104, BBS +18, absences +10); FV2r_J330_Q stuck at 210,562. J110 v2 (206,104.8) slightly better than v1 (206,109.8). Reading [likely]: v2 DESK retraining noise (median per-value |dZ| ~.003, max .11) pushes large areas across replacement at fixed params -> the model is highly sensitive to the DESK training draw; HMC (fixed Z) cannot see that uncertainty. Local theta twin started 22:45 on cpu3.
+- 22:50 FV2p_J330_Q (local perturbed restart, .02) stopped after 2 it at 221,810.7 (relative-reduction rule): line-search failure with a large gradient -> numerical problem on v2, not just a basin. Subagent diagnosing (per-site gradients, smoothness scans, Laplace inner solves, spatial localisation; cores 8-15).
+- 22:55 theta check: local theta=.5 run at it 20 had theta .462, objective 206,303.5 (theta=0 fit 205,899.5; BBL 4,875 vs 4,662). User: jump to .1 -> restarted locally from that state with theta .1 (FC_J200_Q_theta01; old run renamed aborted_FC_J200_Q_theta05_jumped). TACC copy had already started at .5 (05_FC_J200_Q_theta, A100) and is left running.
+- THETA CHECK (TACC FC_J200_Q_theta, start .5, 1181 it) [E]: theta -> .0174; objective 205,888.8 = 10.7 better than theta 0 (FC_J200_Q 205,899.5): BBS -14.1, CBC +12.9, BBL +1.0, rest ~0. D -.259 (theta 0: -.293), ETF .98/1.03/1.11/1.34, rise x1.37 (x1.30); Mexico 86.6; floor share unchanged. Reading: the data put ~2% of the density brake on survival at most; the small fit gain trades BBS against CBC and weakens both lead criteria; part of the 10.7 may be the long re-optimisation, not theta. D6 (theta = 0) holds in substance. Local theta=.1 twin still running.
+- 23:00 FV2p_J200_Q (local, v2, perturbed .02 seed 11 from the stuck TACC point) CONVERGED 205,896.5 (816 it), D -.287, ETF 1.02/1.07/1.16/1.34, rise x1.32 -- better than v1 FC_J200_Q (205,899.5). FV2r_J200_S (TACC plain restart) 205,915.9 (v1 205,916.3). J200 v2 stall = escapable trap. GPU: FV2p2_J330_Q (perturb .005, seed 21).

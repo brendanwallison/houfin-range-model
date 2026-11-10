@@ -46,7 +46,7 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
     xj = jnp.asarray(x0); I = np.eye(x0.size)
     H = np.stack([np.asarray(hvp1(xj, jnp.asarray(I[i])), np.float64) for i in range(x0.size)], 1); H = .5 * (H + H.T)
     ev, V = np.linalg.eigh(H)
-    evc = np.maximum(ev, 1e-2)
+    evc = metric_eigs(ev, a)
     Minv = (V / evc) @ V.T
     meta = dict(n=int(x0.size), potential_at_init=float(pot(xj)), eig_min=float(ev[0]), eig_max=float(ev[-1]),
                 n_clipped=int((ev < 1e-2).sum()), hessian_sec=round(_t.time() - t0))
@@ -69,8 +69,27 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
         kernel = NUTS(potential_fn=pot, dense_mass=True, inverse_mass_matrix=jnp.asarray(Minv),
                       adapt_mass_matrix=(a.hmc_mass == 'dense_adapt'), max_tree_depth=a.hmc_depth, target_accept_prob=0.85)
     C = int(a.hmc_chains)
-    mcmc = MCMC(kernel, num_warmup=a.hmc_warmup, num_samples=a.hmc_segment, num_chains=C, chain_method='vectorized',
-                progress_bar=False)
+    # --hmc_progress (2026-11-08): numpyro's progress bar (~20 updates per warmup / segment: iteration, steps, step size,
+    # acceptance) goes to the log, so the long warmup is no longer silent. Single chain -> 'sequential' (same sampler).
+    mcmc = MCMC(kernel, num_warmup=a.hmc_warmup, num_samples=a.hmc_segment, num_chains=C,
+                chain_method='sequential' if (C == 1 and a.hmc_progress) else 'vectorized', progress_bar=bool(a.hmc_progress))
+    maxsteps = 2 ** int(a.hmc_depth) - 1
+
+    def _diag(ex, Xall=None):   # extra diagnostics; never allowed to stop sampling
+        out = {}
+        try:
+            pe = np.asarray(ex['potential_energy']); ns = np.asarray(ex['num_steps'])
+            out.update(nonfinite_potential=int((~np.isfinite(pe)).sum()), frac_max_depth=round(float((ns >= maxsteps).mean()), 3),
+                       accept_min=round(float(np.nanmin(np.asarray(ex['accept_prob']))), 3))
+            if Xall is not None and Xall.shape[1] >= 8:
+                from numpyro.diagnostics import effective_sample_size
+                ess = np.asarray(effective_sample_size(Xall))      # Xall (chain, draw, dim)
+                out.update(ess_min=round(float(np.nanmin(ess)), 1), ess_median=round(float(np.nanmedian(ess)), 1),
+                           ess_log_sigma=round(float(ess[nc]), 1), n_nonfinite_draws=int((~np.isfinite(Xall)).any(-1).sum()))
+        except Exception as e:      # noqa: BLE001
+            out['diag_error'] = repr(e)[:200]
+        return out
+    Xhist = []
     key = jax.random.PRNGKey(a.seed)
     if C > 1:   # dispersed starts: +-0.5 posterior sd per whitened direction around the mode (Hessian scale for the dense paths)
         _z = .5 * np.random.default_rng(a.seed).standard_normal((C, x0.size)); _z[0] = 0.
@@ -86,7 +105,7 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
             wrow = dict(stage='hmc_warmup', sec=round(_t.time() - ts), mass=a.hmc_mass, chains=C,
                         mean_steps_by_quarter=[float(q.mean()) for q in np.array_split(wx['num_steps'], 4, axis=1)],
                         divergences=int(wx['diverging'].sum()), accept_last100=float(wx['accept_prob'][:, -100:].mean()),
-                        step_size=_ss())
+                        step_size=_ss(), **_diag(wx))
             with open(a.out / 'hmc_trace.jsonl', 'a') as fh:
                 fh.write(json.dumps(wrow) + '\n')
             print(json.dumps(wrow), flush=True)
@@ -102,7 +121,9 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
         np.savez_compressed(a.out / f'hmc_seg{seg:03d}.npz', x=Xc, sigma=np.exp(Xc[..., nc]), n_coords=nc, **{f'extra_{k}': v for k, v in ex.items()},
                             step_size=np.asarray(mcmc.last_state.adapt_state.step_size))
         done += Xc.shape[1]
+        Xhist.append(Xc)
         row = dict(segment=seg, draws_per_chain=done, chains=C, sec=round(_t.time() - ts), total_h=round((_t.time() - t0) / 3600., 2),
+                   **_diag(ex, np.concatenate(Xhist, axis=1)),
                    divergences=int(ex['diverging'].sum()), mean_steps=float(ex['num_steps'].mean()), max_steps=int(ex['num_steps'].max()),
                    accept=float(ex['accept_prob'].mean()), step_size=_ss(),
                    sigma_mean=float(sig.mean()), potential_mean=float(ex['potential_energy'].mean()),
@@ -112,6 +133,171 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
         print(json.dumps(row), flush=True)
         seg += 1
     print(json.dumps(dict(stage='hmc_done', draws=done, hours=round((_t.time() - t0) / 3600., 2))), flush=True)
+
+
+def metric_eigs(ev, a):
+    """Eigenvalues used for the HMC / IS metric from the mode Hessian's eigenvalues ev.
+
+    'clip' (the original): max(ev, 1e-2) -- a NEGATIVE eigenvalue (-393 at the 11-08 J200 final mode) becomes 1e-2, i.e. a
+    proposal / mass sd of 10 along a direction whose curvature magnitude is ~400 (true local scale ~.05). 2026-11-09: the
+    Laplace-IS run put every draw 1e4-1e6 nats above the mode and the fixed-Hessian HMC pilot collapsed to step 7e-5 on
+    this metric. 'abs' (default from 11-09): max(|ev|, 1e-2) -- the softabs-style fix (Betancourt 2013): keep each
+    direction's curvature MAGNITUDE as its scale."""
+    mode = getattr(a, 'metric_eig', 'abs')
+    return np.maximum(np.abs(ev), 1e-2) if mode == 'abs' else np.maximum(ev, 1e-2)
+
+
+def run_is(a, parts, coords, x0, jax, jnp, t0):
+    """Laplace approximation + Pareto-smoothed importance sampling (2026-11-08, user-approved plan).
+
+    Target = the HMC target exactly (objective - log|Jacobian| - log sigma). Proposals around the mode x0 with covariance
+    Minv (eigen-clipped inverse Hessian, as run_hmc): 'gauss' N(x0, Minv); 't5' multivariate Student-t, 5 df, same scale;
+    'gauss15' N(x0, 1.5 Minv). log w = log p - log q. Pareto-k from a generalized-Pareto fit to the largest weights
+    (M = min(.2 S, 3 sqrt(S)); scipy MLE, Vehtari et al. 2015/2024 PSIS diagnostic): k < .7 -> reweighted estimates are
+    reliable. Writes is_summary.json (k, ESS, non-finite counts, top-weight coordinates) and is_draws.npz (all log w,
+    the 50 highest-weight draws, and 200 importance-resampled draws per proposal)."""
+    import time as _t
+    from scipy.stats import genpareto
+    nc = int(np.asarray(coords.x0).size)
+
+    def potential(x):
+        xs, lsg = x[:nc], x[nc]
+        return parts(x)[0] - coords.log_jacobian(xs) - lsg
+    pot = jax.jit(potential)
+    gfun = jax.grad(potential)
+    hvp1 = jax.jit(lambda x, v: jax.jvp(gfun, (x,), (v,))[1])
+    xj = jnp.asarray(x0); I = np.eye(x0.size)
+    H = np.stack([np.asarray(hvp1(xj, jnp.asarray(I[i])), np.float64) for i in range(x0.size)], 1); H = .5 * (H + H.T)
+    ev, V = np.linalg.eigh(H); evc = metric_eigs(ev, a)
+    L = V / np.sqrt(evc)                     # x = x0 + L z  -> cov L L^T = V diag(1/evc) V^T = Minv
+    u0 = float(pot(xj)); d = x0.size
+    names = list(coords.names) + ['log_sigma']; sizes = [int(np.asarray(coords.initial[k]).size) for k in coords.names] + [1]
+    bounds = np.cumsum([0] + sizes)
+    site_of = lambda j: names[int(np.searchsorted(bounds, j, side='right') - 1)] if j < bounds[-1] else 'extra'
+    print(json.dumps(dict(stage='is_mass', n=d, potential_at_mode=u0, eig_min=float(ev[0]), eig_max=float(ev[-1]),
+                          n_clipped=int((ev < 1e-2).sum()), hessian_sec=round(_t.time() - t0))), flush=True)
+    rng = np.random.default_rng(a.seed); S = int(a.is_draws); summary = dict(n=d, potential_at_mode=u0, proposals={})
+    out = {}
+    for prop in [s.strip() for s in a.is_proposals.split(',') if s.strip()]:
+        ts = _t.time(); g = rng.standard_normal((S, d))
+        if prop == 't5':
+            chi = rng.chisquare(5., S); z = g / np.sqrt(chi / 5.)[:, None]
+            logq = -.5 * (5. + d) * np.log1p(np.sum(z ** 2, 1) / 5.)          # up to a constant (cancels in self-normalised IS)
+        elif prop == 'gauss15':
+            z = g * np.sqrt(1.5); logq = -.5 * np.sum(z ** 2, 1) / 1.5
+        else:
+            z = g; logq = -.5 * np.sum(z ** 2, 1)
+        X = np.asarray(x0)[None] + z @ L.T
+        U = np.empty(S)
+        for i in range(S):
+            try:
+                U[i] = float(pot(jnp.asarray(X[i])))
+            except Exception:       # noqa: BLE001
+                U[i] = np.inf
+            if (i + 1) % 250 == 0:
+                print(json.dumps(dict(stage='is_progress', proposal=prop, done=i + 1, sec=round(_t.time() - ts),
+                                      nonfinite=int((~np.isfinite(U[:i + 1])).sum()))), flush=True)
+        logw = -(U - u0) - logq
+        ok = np.isfinite(logw); lw = np.where(ok, logw, -np.inf); lw = lw - lw[ok].max()
+        w = np.exp(lw); ess = float(w.sum() ** 2 / max((w ** 2).sum(), 1e-300))
+        M = int(min(.2 * S, 3 * np.sqrt(S))); tail = np.sort(w[ok])[-M:]
+        try:
+            kh, _, _ = genpareto.fit(tail - tail.min(), floc=0.); kh = float(kh)
+        except Exception:           # noqa: BLE001
+            kh = float('nan')
+        top = np.argsort(-lw)[:50]
+        zt = np.abs(z[top]).mean(0); lead = np.argsort(-zt)[:8]
+        res = dict(draws=S, nonfinite=int((~ok).sum()), pareto_k=round(kh, 3), ess=round(ess, 1), ess_frac=round(ess / S, 4),
+                   max_weight_share=round(float(w.max() / w.sum()), 4), sec=round(_t.time() - ts),
+                   delta_U_quantiles=np.round(np.nanpercentile(np.where(ok, U - u0, np.nan), [5, 50, 95]), 2).tolist(),
+                   top_weight_whitened_dirs=[dict(eig=float(evc[j]), mean_abs_z=round(float(zt[j]), 2),
+                                                  site=site_of(int(np.argmax(np.abs(V[:, j]))))) for j in lead])
+        summary['proposals'][prop] = res; print(json.dumps(dict(stage='is_result', proposal=prop, **res)), flush=True)
+        p = w / w.sum(); rs = rng.choice(S, size=200, replace=True, p=p) if np.isfinite(p).all() else np.arange(0)
+        out[f'{prop}_logw'] = logw; out[f'{prop}_top_x'] = X[top]; out[f'{prop}_resampled_x'] = X[rs]
+    (a.out / 'is_summary.json').write_text(json.dumps(summary, indent=1) + '\n')
+    np.savez_compressed(a.out / 'is_draws.npz', x0=np.asarray(x0), eig=ev, names=np.asarray(names), bounds=bounds, **out)
+    print(json.dumps(dict(stage='is_done', hours=round((_t.time() - t0) / 3600., 2))), flush=True)
+
+
+def run_curv(a, parts, coords, x0, jax, jnp, t0):
+    """Curvature profile along the extreme Hessian directions (2026-11-09; HMC-geometry diagnostic).
+
+    Same target as run_is / run_hmc. At the mode x0: Hessian H = V diag(ev) V^T. For each of the --curv_profile stiffest
+    eigenvectors and every direction with ev < 1e-2 (clipped in the HMC / IS metric), walk x(t) = x0 + t v / sqrt(max(|ev|,
+    1e-2)) for t in whitened-sd units and record U(x(t)) - U(x0), the directional slope g.v and the directional curvature
+    c(t) = v^T H(x(t)) v. A Gaussian has U = t^2/2 and c(t)/c(0) = 1 everywhere; a ratio that moves by orders of magnitude
+    within +-3 sd means no fixed metric fits that direction (step size set by the worst point). Writes curv_profile.json."""
+    import time as _t
+    nc = int(np.asarray(coords.x0).size)
+
+    def potential(x):
+        xs, lsg = x[:nc], x[nc]
+        return parts(x)[0] - coords.log_jacobian(xs) - lsg
+    pot = jax.jit(potential)
+    gfun = jax.grad(potential)
+    gj = jax.jit(gfun)
+    hvp1 = jax.jit(lambda x, v: jax.jvp(gfun, (x,), (v,))[1])
+    xj = jnp.asarray(x0); I = np.eye(x0.size)
+    if a.curv_dirs_from:   # reuse saved directions: V holds only the saved columns; map them back to full-index positions
+        _z = np.load(a.curv_dirs_from); ev = np.asarray(_z['eig']); _idx = np.asarray(_z['idx'])[:int(a.curv_profile)]
+        V = np.zeros((x0.size, x0.size)); V[:, _idx] = np.asarray(_z['V'])[:, :_idx.size]
+    else:
+        H = np.stack([np.asarray(hvp1(xj, jnp.asarray(I[i])), np.float64) for i in range(x0.size)], 1); H = .5 * (H + H.T)
+        ev, V = np.linalg.eigh(H)
+    u0 = float(pot(xj))
+    names = list(coords.names) + ['log_sigma']; sizes = [int(np.asarray(coords.initial[k]).size) for k in coords.names] + [1]
+    bounds = np.cumsum([0] + sizes)
+    site_of = lambda j: names[int(np.searchsorted(bounds, j, side='right') - 1)] if j < bounds[-1] else 'extra'
+
+    def loading(v):
+        tot = {}
+        for j in range(v.size):
+            s = site_of(j); tot[s] = tot.get(s, 0.) + float(v[j] ** 2)
+        return {k: round(w, 3) for k, w in sorted(tot.items(), key=lambda kv: -kv[1])[:4]}
+    print(json.dumps(dict(stage='curv_mass', n=x0.size, potential_at_mode=u0, eig_min=float(ev[0]), eig_max=float(ev[-1]),
+                          n_neg=int((ev < 1e-2).sum()), hessian_sec=round(_t.time() - t0))), flush=True)
+    idx = list(range(x0.size - 1, x0.size - 1 - int(a.curv_profile), -1)) + [int(i) for i in np.where(ev < 1e-2)[0]]
+    if a.curv_dirs_from:
+        idx = [int(i) for i in _idx]
+    ts = [float(t) for t in a.curv_steps.split(',')]
+    out = dict(potential_at_mode=u0, eig=ev.tolist(), directions=[])
+    a.out.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(a.out / 'curv_dirs.npz', x0=np.asarray(x0), eig=ev, V=V[:, idx], idx=np.asarray(idx))
+    if a.curv_terms:   # per-likelihood-term changes along each direction: which term carries a kink / wall
+        pterms = jax.jit(lambda x: parts(x)[1])
+        base = {k: float(v) for k, v in pterms(xj).items() if np.ndim(v) == 0}
+        def term_deltas(x):
+            d = {k: float(v) - base[k] for k, v in pterms(x).items() if k in base}
+            return {k: round(v, 4) for k, v in d.items() if abs(v) > 1e-3}
+    for i in idx:
+        v = V[:, i]; sc = 1. / np.sqrt(max(abs(ev[i]), 1e-2)); rows = []
+        for t in ts:
+            x = jnp.asarray(np.asarray(x0) + t * sc * v)
+            try:
+                du = float(pot(x)) - u0; sl = float(np.dot(np.asarray(gj(x)), v)) * sc
+                c = float(np.dot(np.asarray(hvp1(x, jnp.asarray(v))), v))
+            except Exception:       # noqa: BLE001
+                du = sl = c = float('nan')
+            rows.append(dict(t=t, dU=round(du, 4), slope_white=round(sl, 4), curv=c, curv_ratio=round(c / ev[i], 4) if ev[i] else None))
+            if a.curv_terms:
+                try:
+                    rows[-1]['terms'] = term_deltas(x)
+                except Exception:   # noqa: BLE001
+                    rows[-1]['terms'] = None
+        d = dict(index=i, eig=float(ev[i]), loading=loading(v), profile=rows)
+        out['directions'].append(d); print(json.dumps(dict(stage='curv_dir', **d)), flush=True)
+    a.out.mkdir(parents=True, exist_ok=True)
+    (a.out / 'curv_profile.json').write_text(json.dumps(out, indent=1) + '\n')
+    if a.curv_dump:   # "POS:t1,t2,..." -> POS-th profiled direction; eager parts() at each t; save the CBC arrays
+        pos, tl = a.curv_dump.split(':'); i = idx[int(pos)]; v = V[:, i]; sc = 1. / np.sqrt(max(abs(ev[i]), 1e-2))
+        for t in [float(s) for s in tl.split(',')]:
+            a._dump.clear(); _res = parts(jnp.asarray(np.asarray(x0) + t * sc * v))
+            np.savez_compressed(a.out / f'dump_dir{i}_t{t:+.3f}.npz', **{k: np.asarray(w) for k, w in a._dump.items()})
+            print(json.dumps(dict(stage='curv_dump', direction=i, t=t, objective=float(_res[0]),
+                                  cbc_count_nll=float(_res[1]['cbc_count_nll']), marginal_obs=float(_res[1]['marginal_obs']),
+                                  keys=sorted(a._dump))), flush=True)
+    print(json.dumps(dict(stage='curv_done', hours=round((_t.time() - t0) / 3600., 2))), flush=True)
 
 
 def main():
@@ -147,7 +333,24 @@ def main():
                    help='dense_adapt = numpyro dense adaptation from the Hessian start (old default; degrades: see run_hmc); '
                    'hessian_fixed = keep the inverse-Hessian mass; whitened_diag = Hessian-whitened coords + diagonal adaptation (recommended)')
     p.add_argument('--hmc_hours', type=float, default=46., help='stop starting new segments after this many hours')
+    p.add_argument('--hmc_progress', type=int, default=1, help='1 = numpyro progress bar in the log (warmup visibility); 0 = off')
+    p.add_argument('--is_draws', type=int, default=0, help='>0: Laplace + importance sampling from --init (run_is) instead of a fit')
+    p.add_argument('--is_proposals', default='gauss,t5,gauss15', help='comma list of IS proposals: gauss, t5, gauss15')
+    p.add_argument('--metric_eig', default='abs', choices=['abs', 'clip'], help='HMC / IS metric from the mode Hessian: abs = '
+                   'max(|eig|, 1e-2) (default since 2026-11-09), clip = max(eig, 1e-2) (original; negative directions get sd 10)')
+    p.add_argument('--curv_profile', type=int, default=0, help='>0: curvature profile (run_curv) along this many stiffest '
+                   'Hessian directions plus every non-positive one, from --init, instead of a fit')
+    p.add_argument('--cbc_inner_iters', type=int, default=40, help='clipped-Newton iterations of the CBC count circle-effect '
+                   'inner Laplace solve (default 40 = the original)')
+    p.add_argument('--curv_dirs_from', default=None, help='--curv_profile: reuse eig / directions from a previous curv_dirs.npz '
+                   '(skips the Hessian); --curv_profile then means "profile the first N saved directions"')
+    p.add_argument('--curv_dump', default=None, help='--curv_profile: "POS:t1,t2" -- for the POS-th profiled direction, '
+                   'evaluate parts eagerly at each t and save the CBC count arrays (A, per-row ll, circle effects, N_land)')
+    p.add_argument('--curv_terms', action='store_true', help='--curv_profile: also record each likelihood term\'s change')
+    p.add_argument('--curv_steps', default='-4,-3,-2,-1,-.5,-.25,0,.25,.5,1,2,3,4', help='whitened-sd offsets for --curv_profile')
     p.add_argument('--cbc_counts', default=None, help='cbc_early.npz: CBC COUNT likelihood 1902-65 (user 2026-11-07); see --cbc_count_mode')
+    p.add_argument('--cbc_include_holdout', action='store_true', help='--cbc_counts: also score the rows flagged cbc_train = 0 '
+                   '(the early-CBC spatial holdout, 4,229 of 14,740 rows <= 1965). User 2026-11-09: final all-data fits include them (D2).')
     p.add_argument('--cbc_count_mode', default='era', choices=['era', 'latent'],
                    help='era: presence-only before 1940 and for 1940s rows without effort; counts (incl. zeros) where effort is '
                    'recorded from 1940; 1950-65 rows without effort IMPUTED (circle median of recorded log effort, else the year '
@@ -342,7 +545,7 @@ def main():
     ccnt = None
     if a.cbc_counts:   # CBC COUNT likelihood (user 2026-11-07): effort-aware, circle effects integrated out (Laplace), two modes
         zc = np.load(a.cbc_counts); _yrs = np.asarray(sb.years).astype(int)[zc['cbc_t']]
-        keep = (_yrs <= 1965) & (np.asarray(zc['cbc_train']) > 0)
+        keep = (_yrs <= 1965) & ((np.asarray(zc['cbc_train']) > 0) | bool(a.cbc_include_holdout))
         rec = np.asarray(zc['cbc_effort_missing']) == 0; le_raw = np.asarray(zc['cbc_log_effort'], float); yc = np.asarray(zc['cbc_count'], float)
         rk = keep & rec; _kn = np.array([1920., 1930., 1940., 1950., 1960., 1966.])
 
@@ -394,6 +597,8 @@ def main():
         if a.cbc_drift == 'lin':     # global detection drift per decade (nuisance gam ~ N(0,1)) in the existing gam slot
             ccnt['g'] = jnp.asarray((_yrs[cnt] - 1940.) / 10.); ccnt['npar'] = 4
 
+    _DUMP = {}; a._dump = _DUMP   # --curv_dump: arrays stashed by cbc_count_cost during an eager parts() call
+
     def cbc_count_cost(trace, cc):   # NB with circle effects (Laplace); missing-effort rows: lognormal noise moment-matched into phi
         s_, pw, lphi = cc[0], cc[1], cc[2]; ph0 = jnp.exp(lphi)
         Nl = (trace['Na_grid']['value'] + trace['Nj_grid']['value'])[:, ccnt['rows'], ccnt['cols']] * ccnt['scale']
@@ -417,9 +622,15 @@ def main():
         def step(c, _):
             u = c[ci_]; g = seg(d1(u)) - c; H = jnp.maximum(-seg(d2(u)), 0.) + 1.
             return c + jnp.clip(g / H, -1., 1.), None
-        c, _ = jax.lax.scan(step, jnp.zeros(nc), None, length=40)
+        # 2026-11-09: the inner solve's iteration count is a flag (default 40 = unchanged). The curvature profile found one-sided
+        # jumps of ~1 nat in cbc_count_nll a fraction of a whitened sd from the mode; an under-converged clipped Newton makes
+        # the circle effects (and so the Laplace nll) piecewise-smooth in the outer parameters.
+        c, _ = jax.lax.scan(step, jnp.zeros(nc), None, length=int(a.cbc_inner_iters))
         H = jnp.maximum(-seg(d2(c[ci_])), 0.)
         nll = -f(c[ci_]) + .5 * jnp.sum(c ** 2) + .5 * jnp.sum(jnp.log1p(H))
+        if a.curv_dump:   # diagnostic only (run_curv evaluates parts EAGERLY in dump mode, so these are concrete arrays)
+            _DUMP.update(cbc_A=A, cbc_ll=ll(c[ci_]), cbc_c=c, cbc_y=yy, cbc_ci=ci_, cbc_t=ccnt['t'],
+                         cbc_circ=ccnt.get('circ_row', ci_), N_land=Nl)
         prior = .5 * ((pw - .6) / .3) ** 2 + .5 * lphi ** 2 + .5 * (s_ / 5.) ** 2 + .5 * gam ** 2
         return nll + prior, nll
 
@@ -760,7 +971,7 @@ def main():
                 snll = spc['SL'].specimen_nll(_Ns, spc, xsp[:2], _bt)
                 scost = snll
             scost = scost + .5 * jnp.sum((xsp[:2] / 3.) ** 2) - (jnp.log(_bt) + jnp.log1p(-_bt))   # log s ~ N(0,3); beta ~ Beta(2,2) (MAP: no Jacobian)
-            if a.hmc:   # HMC samples the logit; run_hmc adds Jacobians for the model coordinates only, so add this block's
+            if a.hmc or a.is_draws > 0 or a.curv_profile > 0:   # HMC / IS sample the logit; Jacobians cover the model coordinates only, so add this block's
                 scost = scost - (jnp.log(_bt) + jnp.log1p(-_bt))   # logit Jacobian beta(1-beta) here (verifier 2026-11-08: target was Uniform(0,1) on beta)
         nvcost = 0. if nviab is None else native_viable_cost(trace)
         obj = -(lp - obs_model) + a.bbs_weight * nll_r - prior_sig + 0.5 * m ** 2 + pcost + acost + rpcost + ecost + ccost + wcost + tcost + ncost + scost + nvcost
@@ -918,6 +1129,12 @@ marginal_obs=nll_r, conditional_obs=cond, nest=-nest, nonfinite_rows=nbad, e_abs
         return
     if a.hmc:   # NUTS on the embedded-Laplace marginal posterior (route effects integrated out per route)
         run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0)
+        return
+    if a.is_draws > 0:   # Laplace approximation + Pareto-smoothed importance sampling on the same target
+        run_is(a, parts, coords, x0, jax, jnp, t0)
+        return
+    if a.curv_profile > 0:   # curvature profile along the extreme Hessian directions (HMC-geometry diagnostic)
+        run_curv(a, parts, coords, x0, jax, jnp, t0)
         return
     if a.hessian_only:   # the whole posterior curvature at this point: 146 coordinates, so the dense Hessian is cheap
         names = list(coords.names) + ([] if a.fix_sigma else ['log_sigma']) + (['route_mean'] if a.route_mean else [])

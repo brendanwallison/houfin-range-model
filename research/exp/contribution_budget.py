@@ -101,10 +101,10 @@ def select_main_forward(captured,spinup=None):
     return x,r,{'spinup':True,'years':years,'habitat_years':int(spinup.get('habitat_years',5)),
                 'init_equals_spinup_final_total_max_abs_diff':err,
                 'spinup_final_adult_share':sa/max(sa+sj,1e-300),
-                'model_initial_adult_share':.5,
-                'note':'forward_sim_age_structured seeds adults and juveniles each with initpop_latent*0.5; with spinup the '
-                       'spun-up TOTAL is re-split 50/50 at the first model year (the spin-up age structure is not carried). '
-                       'The audit replays that exact initial state.'}
+                'model_initial_adult_share':(.5 if x.get('init_adult_share') is None else
+                                             float(np.sum(np.asarray(x['init_adult_share'])*init)/max(float(init.sum()),1e-300))),
+                'note':'since 2026-11-10 (audit A3-3) the main run starts from the spin-up final state WITH its age split '
+                       '(init_adult_share); 50/50 only when absent. The audit replays that exact initial state.'}
 
 
 def audit_forward(af,args,states):
@@ -141,8 +141,12 @@ def audit_forward(af,args,states):
     kj=jnp.fft.ifft2(x['juvenile_fft_kernel_stack'].astype(jnp.complex128),axes=(-2,-1)).real[:,0,0]
     release=zero.at[x['inv_locations'][:,0],x['inv_locations'][:,1]].set(1.)
     na,nj=states[1],states[2]
-    prev_a=jnp.concatenate((x['initpop_latent'][None]*.5,na[:-1]))
-    prev_j=jnp.concatenate((x['initpop_latent'][None]*.5,nj[:-1]))
+    # 2026-11-10 (audit A3-3): the main run starts from the spin-up's own age split (init_adult_share), 50/50 if absent
+    _sh=x.get('init_adult_share')
+    _ia,_ij=((x['initpop_latent']*.5,x['initpop_latent']*.5) if _sh is None else
+             (x['initpop_latent']*_sh,x['initpop_latent']*(1.-_sh)))
+    prev_a=jnp.concatenate((_ia[None],na[:-1]))
+    prev_j=jnp.concatenate((_ij[None],nj[:-1]))
 
     def disease(t,sa,sj,ap,js,ja):
         if x.get('disease_m_amp') is None:return sa,sj,jnp.ones_like(sa)
@@ -164,7 +168,8 @@ def audit_forward(af,args,states):
             adult_fft_kernel=x['adult_fft_kernel'],juvenile_fft_kernel_stack=x['juvenile_fft_kernel_stack'],Q_grid=q,
             eps=1e-6,adult_logit_offset=x.get('dispersal_adult_offset',0.),crowding_beta=x.get('crowding_beta'),
             crowding_kappa=x.get('crowding_kappa',5.),kernel_weights=weights,
-            veit_departure=x.get('veit_departure',False),departure_density=a+j,departure_scale=dep,origin_weights=origin)
+            # 2026-11-10 (audit A3-4): departure is decided on the breeder census = the start-of-year adult pool
+            veit_departure=x.get('veit_departure',False),departure_density=a,departure_scale=dep,origin_weights=origin)
         if getattr(af,'OVERFLOW_ENABLED',False):
             # Freeze BOTH stage-specific probabilities at ambient fitted pools.
             # Attribution follows birds, without differentiating density feedback.

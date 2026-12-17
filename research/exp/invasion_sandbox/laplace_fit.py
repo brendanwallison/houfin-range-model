@@ -21,6 +21,158 @@ from pathlib import Path
 import numpy as np
 
 
+def _tr_subproblem(gt, lam, delta):
+    """Exact trust-region step in the eigenbasis: minimise gt.q + 1/2 sum lam q^2 subject to |q| <= delta. Returns (q, mu, hard)."""
+    lmin = float(lam[0]); scale = max(1., float(np.abs(lam).max()))
+    if lmin > 0:
+        q = -gt / lam
+        if np.linalg.norm(q) <= delta:
+            return q, 0., False
+    lo = max(0., -lmin)
+    nrm = lambda mu: float(np.linalg.norm(gt / (lam + mu)))
+    eps = 1e-12 * scale
+    if nrm(lo + eps) < delta:   # hard case: the gradient has (almost) no weight on the lowest eigenvector(s)
+        d = lam + lo; keep = np.abs(d) > eps
+        q = np.where(keep, -gt / np.where(keep, d, 1.), 0.)
+        tau = np.sqrt(max(delta ** 2 - float(q @ q), 0.)); q[0] += tau
+        return q, lo, True
+    a_, b_ = lo + eps, lo + float(np.linalg.norm(gt)) / delta + eps
+    for _ in range(200):        # |q(mu)| decreases monotonically on (lo, inf): bisect (geometric) for |q| = delta
+        m_ = np.sqrt(a_ * b_) if a_ > 0 else .5 * (a_ + b_)
+        if nrm(m_) > delta:
+            a_ = m_
+        else:
+            b_ = m_
+        if b_ - a_ <= 1e-13 * b_:
+            break
+    return -gt / (lam + b_), b_, False
+
+
+def run_newton(a, fun, best, n, parts, E, jax, jnp, save, trace_f, t0):
+    """Trust-region Newton with the exact (dense) Hessian (--newton_tr; 2026-11-10, after the v2-stall diagnosis: one direction
+    with curvature 1e14-1e15 makes L-BFGS crawl or stop on relative reduction). The Hessian is built from forward-over-reverse
+    HVP columns of the objective L-BFGS uses (incl. every nuisance block), symmetrised and eigen-decomposed; the step solves the
+    trust-region subproblem exactly (Moré-Sorensen in the eigenbasis; indefinite H and the hard case handled). Stops on the
+    Newton decrement 1/2 g^T H^-1 g < --newton_tol (H positive definite), |g| < --newton_gtol, --maxiter Newton iterations, or a
+    collapsed trust region. fun / best / n / save are the fit's own (best_params checkpointed every iteration)."""
+    from types import SimpleNamespace
+    gf = jax.grad(lambda x: parts(x, E['e'])[0])
+    hvp1 = jax.jit(lambda x, v: jax.jvp(gf, (x,), (v,))[1])
+    hb = int(max(1, a.newton_hbatch))
+    hvpb = jax.jit(jax.vmap(lambda x, v: jax.jvp(gf, (x,), (v,))[1], in_axes=(None, 0))) if hb > 1 else None
+
+    def hessian(x):
+        m = x.size; I = np.eye(m); xj = jnp.asarray(x)
+        if hvpb is None:
+            rows = [np.asarray(hvp1(xj, jnp.asarray(I[i])), np.float64) for i in range(m)]
+        else:
+            rows = []
+            for s0 in range(0, m, hb):
+                Bk = I[s0:s0 + hb]; k = Bk.shape[0]
+                if k < hb:
+                    Bk = np.vstack([Bk, np.zeros((hb - k, m))])
+                rows.extend(list(np.asarray(hvpb(xj, jnp.asarray(Bk)), np.float64)[:k]))
+        Hm = np.stack(rows, 0)
+        return .5 * (Hm + Hm.T)
+
+    x = np.array(best['x'], np.float64); f = float(best['objective'])
+    f_chk, g = fun(x); g = np.asarray(g, np.float64)
+    delta = float(a.newton_radius); msg = 'maxiter'; ok = False
+    for it in range(a.maxiter):
+        th = time.time(); H = hessian(x); hsec = time.time() - th
+        if not np.isfinite(H).all():
+            msg = 'non-finite Hessian'; break
+        lam, V = np.linalg.eigh(H); gt = V.T @ g; gn = float(np.linalg.norm(g))
+        dec = float(.5 * np.sum(gt ** 2 / lam)) if lam[0] > 0 else float('nan')
+        head = dict(stage='newton_iter', iteration=it, objective=f, grad_l2=gn, grad_max=float(np.abs(g).max()), decrement=dec,
+                    radius=delta, eig_min=float(lam[0]), eig_max=float(lam[-1]), n_negative=int((lam < 0).sum()), hess_sec=round(hsec, 1),
+                    sec=round(time.time() - t0, 1))
+        print(json.dumps(head), flush=True)
+        if (lam[0] > 0 and dec < a.newton_tol) or gn < a.newton_gtol:
+            msg = f'CONVERGED: decrement {dec:.3g} < {a.newton_tol} or |g| {gn:.3g} < {a.newton_gtol}'; ok = True; break
+        acc = None
+        for k in range(a.newton_inner):
+            q, mu, hard = _tr_subproblem(gt, lam, delta)
+            pred = -float(gt @ q + .5 * np.sum(lam * q ** 2)); step = V @ q; sn = float(np.linalg.norm(step))
+            f1, g1 = fun(x + step)
+            rho = (f - f1) / pred if (pred > 0 and np.isfinite(f1)) else -np.inf
+            if rho < .25:
+                delta = .25 * sn
+            elif rho > .75 and sn >= .99 * delta:
+                delta = min(2. * delta, a.newton_radius_max)
+            if rho > 1e-4 and f1 < f:
+                acc = dict(step_norm=sn, rho=rho, pred=pred, actual=f - f1, mu=mu, hard=hard, shrinks=k)
+                x, f, g = x + step, float(f1), np.asarray(g1, np.float64)
+                break
+            print(json.dumps(dict(stage='newton_reject', iteration=it, shrink=k, step_norm=sn, pred=pred,
+                                  actual=(f - f1) if np.isfinite(f1) else None, rho=rho if np.isfinite(rho) else None, new_radius=delta)), flush=True)
+            if delta < 1e-14:
+                break
+        n['it'] += 1
+        d, e = save(best['x'])
+        row = dict(head, **(acc or {}), accepted=acc is not None, f_evals=n['f'],
+                   **{kk: float(vv) for kk, vv in d.items() if kk not in head})
+        trace_f.write(json.dumps(row) + '\n'); trace_f.flush()
+        print(json.dumps(dict(stage='newton_step', iteration=it, accepted=acc is not None, objective=f, **(acc or {}), radius=delta)), flush=True)
+        if acc is None:
+            msg = 'trust region collapsed (no decrease within --newton_inner shrinks)'; break
+    return SimpleNamespace(message=f'NEWTON-TR: {msg}', success=ok)
+
+
+def run_precond(a, fun, callback, best, n, x0, parts, E, vg, jax, jnp, minimize, t0):
+    """Preconditioned L-BFGS restarts (--precond_stiff / --precond_full; 2026-11-10 v2-stall diagnosis).
+
+    Each cycle starts at xc (the best point so far) and runs L-BFGS-B on y with x = xc + P y (P symmetric), so the
+    optimizer sees the gradient P g. P is rebuilt at every cycle start:
+      rank-1 (--precond_stiff): v = g / |g|, c = v^T H v (one HVP), P = I + (1/sqrt(c) - 1) v v^T;
+      full   (--precond_full):  H from n HVPs, P = V diag(max(|lambda|, floor))^-1/2 V^T.
+    fun / callback / best / n are the fit's own (best and the trace stay in x coordinates). Stops when a cycle gains
+    < --precond_tol, after --precond_cycles cycles, or at --maxiter total iterations. Returns the last cycle's result."""
+    gf = jax.grad(lambda x: parts(x, E['e'])[0])
+    hvp = jax.jit(lambda x, v: jax.jvp(gf, (x,), (v,))[1])
+    res = None
+    for cyc in range(a.precond_cycles):
+        left = a.maxiter - n['it']
+        if left <= 0:
+            break
+        xc = np.array(best['x'] if 'x' in best else x0, np.float64)
+        f_start = best['objective'] if 'x' in best else float('inf')
+        g0 = np.asarray(vg(jnp.asarray(xc))[1], np.float64)
+        if not np.isfinite(g0).all():
+            print(json.dumps(dict(stage='precond_abort', cycle=cyc, reason='non-finite gradient at cycle start')), flush=True)
+            break
+        if a.precond_full:
+            I = np.eye(xc.size); xj = jnp.asarray(xc)
+            Hm = np.stack([np.asarray(hvp(xj, jnp.asarray(I[i])), np.float64) for i in range(xc.size)], 1); Hm = .5 * (Hm + Hm.T)
+            ev, V = np.linalg.eigh(Hm)
+            W = (V * (1. / np.sqrt(np.maximum(np.abs(ev), a.precond_floor)))) @ V.T
+            Pm = lambda z, W=W: W @ z
+            desc = dict(kind='full', eig_max=float(ev[-1]), eig_min=float(ev[0]), n_negative=int((ev < 0).sum()))
+        else:
+            v = g0 / max(np.linalg.norm(g0), 1e-300)
+            c = float(np.asarray(hvp(jnp.asarray(xc), jnp.asarray(v)), np.float64) @ v)
+            kap = float(np.sqrt(max(c, 1.)))
+            Pm = lambda z, v=v, kap=kap: z + (1. / kap - 1.) * v * float(v @ z)
+            desc = dict(kind='rank1', curvature=c, kappa=kap)
+
+        def fun_y(yv, xc=xc, Pm=Pm):
+            v_, g_ = fun(xc + Pm(np.asarray(yv, np.float64)))
+            return v_, Pm(g_)
+        print(json.dumps(dict(stage='precond_cycle', cycle=cyc, objective=f_start, grad_l2=float(np.linalg.norm(g0)),
+                              iterations_so_far=n['it'], sec=round(time.time() - t0, 1), **desc)), flush=True)
+        res = minimize(fun_y, np.zeros_like(xc), jac=True, method='L-BFGS-B', callback=callback,
+                       options=dict(maxiter=min(a.precond_every, left), maxcor=a.maxcor, maxls=40, ftol=1e-12, gtol=1e-4))
+        gain = f_start - best['objective']
+        print(json.dumps(dict(stage='precond_cycle_end', cycle=cyc, objective=best['objective'], gain=gain, message=str(res.message),
+                              iterations_so_far=n['it'], sec=round(time.time() - t0, 1))), flush=True)
+        if np.isfinite(f_start) and gain < a.precond_tol:
+            break
+    if res is None:
+        from types import SimpleNamespace
+        res = SimpleNamespace(message='precond: no cycle run', success=False)
+    return res
+
+
 def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
     """NUTS on the embedded-Laplace posterior (HMC-READY, 2026-11-05).
 
@@ -44,10 +196,22 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
     gfun = jax.grad(potential)
     hvp1 = jax.jit(lambda x, v: jax.jvp(gfun, (x,), (v,))[1])
     xj = jnp.asarray(x0); I = np.eye(x0.size)
-    H = np.stack([np.asarray(hvp1(xj, jnp.asarray(I[i])), np.float64) for i in range(x0.size)], 1); H = .5 * (H + H.T)
+    _rm = Path(a.hmc_resume).parent / 'hmc_init_mass.npz' if a.hmc_resume else None
+    if _rm is not None and _rm.exists():
+        # --hmc_resume (2026-11-10, 2nd TACC crash): reuse the run's own mass Hessian -- exact (the pickled state lives in the
+        # whitened coordinates of THIS Minv) and saves the Hessian compile + 231 HVPs, keeping host RAM for the sample compile.
+        _z = np.load(_rm); H = np.asarray(_z['H'], np.float64)
+        assert np.allclose(np.asarray(_z['x0']), np.asarray(x0)), 'resume: init point differs from the saved mass file'
+    else:
+        H = np.stack([np.asarray(hvp1(xj, jnp.asarray(I[i])), np.float64) for i in range(x0.size)], 1); H = .5 * (H + H.T)
     ev, V = np.linalg.eigh(H)
     evc = metric_eigs(ev, a)
     Minv = (V / evc) @ V.T
+    # 2026-11-10: both FINAL3 chains died twice with RESOURCE_EXHAUSTED ('Failed to allocate buffer for Literal') when the
+    # sampling program compiled after warmup -- host RAM (70 GB nodes) holds every compiled program with the data baked in.
+    # Drop the Hessian-vector program and any cached executables before building the sampler.
+    import gc as _gc
+    del hvp1; jax.clear_caches(); _gc.collect()
     meta = dict(n=int(x0.size), potential_at_init=float(pot(xj)), eig_min=float(ev[0]), eig_max=float(ev[-1]),
                 n_clipped=int((ev < 1e-2).sum()), hessian_sec=round(_t.time() - t0))
     print(json.dumps(dict(stage='hmc_mass', **meta)), flush=True)
@@ -91,11 +255,44 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
         return out
     Xhist = []
     key = jax.random.PRNGKey(a.seed)
-    if C > 1:   # dispersed starts: +-0.5 posterior sd per whitened direction around the mode (Hessian scale for the dense paths)
-        _z = .5 * np.random.default_rng(a.seed).standard_normal((C, x0.size)); _z[0] = 0.
-        init = jnp.asarray(_z) if a.hmc_mass == 'whitened_diag' else jnp.asarray(np.asarray(x0)[None] + _z @ np.linalg.cholesky(Minv).T)
+    # 2026-11-10 (Audit 2 F10): dispersed starts for EVERY chain, chain 0 included and single-chain jobs too: z ~ N(0, sd^2) per
+    # whitened direction = one draw from the Laplace approximation per chain (seeded by --seed; give each job its own seed).
+    # --hmc_init_sd 0 starts every chain at the mode (the earlier single-chain behaviour).
+    if a.hmc_init_sd > 0:
+        _z = a.hmc_init_sd * np.random.default_rng(a.seed).standard_normal((C, x0.size))
+        _zi = _z if C > 1 else _z[0]
+        init = jnp.asarray(_zi) if a.hmc_mass == 'whitened_diag' else jnp.asarray(np.asarray(x0) + _zi @ np.linalg.cholesky(Minv).T)
+        print(json.dumps(dict(stage='hmc_init', sd=a.hmc_init_sd, chains=C, z_rms=float(np.sqrt(np.mean(_z ** 2))),
+                              potential_at_init=[float(pot_run(jnp.asarray(u))) if a.hmc_mass == 'whitened_diag' else float(pot(jnp.asarray(u)))
+                                                 for u in (np.atleast_2d(np.asarray(init)))])), flush=True)
+    elif C > 1:
+        init = jnp.stack([init] * C)
     _ss = lambda: np.round(np.ravel(np.asarray(mcmc.last_state.adapt_state.step_size)), 5).tolist()
+    # --hmc_resume (2026-11-10): both FINAL3 chains died with GPU RESOURCE_EXHAUSTED on the first sampling draw after a 2.8 h
+    # warmup that was never saved. The HMC state (position, step size, adapted mass) is now pickled after warmup and after every
+    # segment; --hmc_resume <state.pkl> skips warmup and continues sampling from it (same kernel / mass setting required).
+    import pickle as _pk
+    def _save_state(name):
+        try:
+            with open(a.out / name, 'wb') as fh:
+                _pk.dump(jax.device_get(mcmc.last_state), fh)
+        except Exception as e:      # noqa: BLE001
+            print(json.dumps(dict(stage='hmc_state_save_error', err=repr(e)[:200])), flush=True)
     done, seg = 0, 0
+    if a.hmc_resume:
+        with open(a.hmc_resume, 'rb') as fh:
+            _st = _pk.load(fh)
+        if a.hmc_step_size:
+            # --hmc_step_size (2026-11-10, user-approved): resume at a fixed smaller step (chain B3 diverged at .0169; A3 at .0120 did
+            # not). The sampling kernel never adapts the step, so each segment stays a valid fixed-step NUTS kernel.
+            _old = np.ravel(np.asarray(_st.adapt_state.step_size)).tolist()
+            _st = _st._replace(adapt_state=_st.adapt_state._replace(
+                step_size=jnp.full_like(jnp.asarray(_st.adapt_state.step_size), float(a.hmc_step_size))))
+            print(json.dumps(dict(stage='hmc_step_size_override', old=_old, new=float(a.hmc_step_size))), flush=True)
+        kernel.init(jax.random.PRNGKey(a.seed), 0, init_params=init, model_args=(), model_kwargs={})   # builds the sample fn
+        mcmc._last_state = _st; mcmc.post_warmup_state = _st
+        seg = 1   # skip warmup
+        print(json.dumps(dict(stage='hmc_resume', state=str(a.hmc_resume), step_size=_ss())), flush=True)
     while done < a.hmc_samples and (_t.time() - t0) / 3600. < a.hmc_hours:
         ts = _t.time()
         if seg == 0:
@@ -110,6 +307,10 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
                 fh.write(json.dumps(wrow) + '\n')
             print(json.dumps(wrow), flush=True)
             mcmc.post_warmup_state = mcmc.last_state
+            _save_state('hmc_post_warmup_state.pkl')
+            if a.hmc_stop_after_warmup:
+                print(json.dumps(dict(stage='hmc_stop_after_warmup')), flush=True); return
+            jax.clear_caches(); _gc.collect()   # free the warmup executable before the sample program compiles
             mcmc.run(mcmc.post_warmup_state.rng_key, extra_fields=('diverging', 'num_steps', 'potential_energy', 'accept_prob'))
         else:
             mcmc.post_warmup_state = mcmc.last_state
@@ -131,8 +332,23 @@ def run_hmc(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
         with open(a.out / 'hmc_trace.jsonl', 'a') as fh:
             fh.write(json.dumps(row) + '\n')
         print(json.dumps(row), flush=True)
+        _save_state('hmc_last_state.pkl')
         seg += 1
     print(json.dumps(dict(stage='hmc_done', draws=done, hours=round((_t.time() - t0) / 3600., 2))), flush=True)
+
+
+def code_md5():
+    """md5 of the files that define the objective (audit A5-10, 2026-11-10): this script, the model's forward / prior modules
+    and the CBC observation module, as actually imported."""
+    import hashlib, importlib
+    out = {}
+    for nm, path in (('laplace_fit.py', __file__),) + tuple((m.split('.')[-1] + '.py', getattr(importlib.import_module(m), '__file__', None))
+                                                           for m in ('src.model.age_forward', 'src.model.age_priors', 'cbc_obs')):
+        try:
+            out[nm] = hashlib.md5(open(path, 'rb').read()).hexdigest(); out[nm + '_path'] = str(path)
+        except Exception as e:      # noqa: BLE001
+            out[nm] = f'unavailable: {e!r}'[:120]
+    return out
 
 
 def metric_eigs(ev, a):
@@ -305,9 +521,10 @@ def main():
     p.add_argument('--init', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--maxiter', type=int, default=3000)
-    p.add_argument('--drop_pseudozeros', action='store_true', help='DIAGNOSTIC (2026-11-07 audit): give the lineage 1902-39 '
-                   'pseudo-zero BBS rows (no route id) zero training weight, as rangev2 intended -- they are otherwise counted ON TOP '
-                   'of --range_absence (the "removed" comment in the absence block is a no-op)')
+    p.add_argument('--drop_pseudozeros', action='store_true', help='FINAL MODEL (DECISIONS P1): give the lineage 1902-39 '
+                   'pseudo-zero BBS rows (no route id) zero training weight; their cell-years must then be in --range_absence '
+                   '(range_absence_final.npz carries them, except cell-years the specimen term scores) -- asserted at load. '
+                   'Without this flag they are counted ON TOP of --range_absence.')
     p.add_argument('--perturb', type=float, default=0.0, help='DIAGNOSTIC: add N(0, sd) to the MODEL coordinates of x0 (unconstrained '
                    'scale; seed --seed) before fitting -- probes whether the optimum is unique (basin check)')
     p.add_argument('--laplace_warm', action='store_true', help='warm-start the inner route-effect Newton from the route effects at '
@@ -327,8 +544,13 @@ def main():
     p.add_argument('--hmc_warmup', type=int, default=300)
     p.add_argument('--hmc_samples', type=int, default=1000)
     p.add_argument('--hmc_segment', type=int, default=50, help='samples per saved segment')
+    p.add_argument('--hmc_stop_after_warmup', type=int, default=0, help='1: save the post-warmup state and exit (resume in a fresh process)')
+    p.add_argument('--hmc_step_size', type=float, default=0.0, help='with --hmc_resume: override the saved step size (0 = keep)')
+    p.add_argument('--hmc_resume', type=str, default=None, help='pickled HMC state (hmc_post_warmup_state.pkl / hmc_last_state.pkl): skip warmup, continue sampling')
     p.add_argument('--hmc_depth', type=int, default=8)
     p.add_argument('--hmc_chains', type=int, default=1, help='NUTS chains, vectorized on one device (dispersed starts)')
+    p.add_argument('--hmc_init_sd', type=float, default=1.0, help='HMC start of every chain: x0 + sd x one standard-normal draw in '
+                   'the whitened (Hessian) coordinates, i.e. a Laplace-approximation draw at sd 1; 0 = start at the mode')
     p.add_argument('--hmc_mass', default='dense_adapt', choices=['dense_adapt', 'hessian_fixed', 'whitened_diag'],
                    help='dense_adapt = numpyro dense adaptation from the Hessian start (old default; degrades: see run_hmc); '
                    'hessian_fixed = keep the inverse-Hessian mass; whitened_diag = Hessian-whitened coords + diagonal adaptation (recommended)')
@@ -394,8 +616,9 @@ def main():
     p.add_argument('--late_prior_cell', type=float, default=None, help='R103b port (DIAGNOSTIC comparator only, user ruling): '
                    'independent N(0, SD) on every occupied cell 1993 -> 2010 change of logit Sa, logit Sj, log Fmax')
     p.add_argument('--cbc_weight', type=float, default=1.0, help='DIAGNOSTIC tempering of the CBC rate NLL (user: re-weighting is a last nudge)')
-    p.add_argument('--range_absence', default=None, help='npz from range_absence_build.py: (t, land cell) absence constraints '
-                   '(full pre-1940 footprint + 1940-65 outside the native / introduced envelopes; rangev2 restoration)')
+    p.add_argument('--range_absence', default=None, help='npz (t, row, col, w) absence constraints; final model: '
+                   'range_absence_final.npz (range_absence_final.py: pre-1940 footprint incl. pseudo-zero cell-years, 1940-65 '
+                   'outside the envelopes, 400 km halo; minus CBC-positive / release-area / specimen-scored cell-years)')
     p.add_argument('--cbc_source', default='union', choices=['union', 'bbl'], help='CBC circle source model: union (as before) '
                    'or bbl = BBL-anchored winter movement of breeders (cbc_obs.py); needs --cbc_bbl_pairs')
     p.add_argument('--cbc_bbl_pairs', default=None, help='bbl_summer_winter_pairs.csv (p14_bbl_sw.py)')
@@ -403,7 +626,8 @@ def main():
                    'alternative to --cbc_winter_drift (same slot)')
     p.add_argument('--route_skew', action='store_true', help='route effects ~ CENTRED skew-normal (mean 0, var 1, shape alpha ~ '
                    'N(0,5^2), one global parameter) instead of N(0,1): the fitted route effects are right-skewed (2026-11-09)')
-    p.add_argument('--native_viable', default=None, help='DIAGNOSTIC (2026-11-08): npz of land-cell indices of NATIVE specimen '
+    p.add_argument('--native_viable', default=None, help='FINAL MODEL (2026-11-08; regions by CEC L-I ecoregion since 11-10, '
+                   'native_viable_cells_eco.npz): npz of land-cell indices of NATIVE specimen '
                    'cells by region (keys mex, us): one-sided penalty when the regional mean log potential lambda in the first model '
                    'year falls below 0 -- the native range must be viable under 1902 habitat, as the seed (at capacity) assumes')
     p.add_argument('--native_viable_scale', type=float, default=.05, help='SD on the regional mean log lambda below 0')
@@ -427,6 +651,29 @@ def main():
     p.add_argument('--range_presence_k', type=float, default=None, help='k for --range_presence only (default: --presence_k); '
                    'large k -> Poisson detection 1 - e^-N, i.e. an occupancy-like constraint that stops rewarding density sooner')
     p.add_argument('--route_mean', action='store_true', help='free route-effect mean m ~ N(0,1): u = m + sigma e (an observation intercept on route rows)')
+    p.add_argument('--precond_stiff', action='store_true', help='PRECONDITIONED RESTARTS (2026-11-10 v2-stall diagnosis, SANDBOX 01:40): '
+                   'the objective can have ONE direction with curvature ~1e15 (manifold_factor + alpha_a/j/k) next to a real cliff; '
+                   'plain L-BFGS then stops on relative reduction with a huge gradient. Each cycle optimises y with x = xc + P y, '
+                   'P = I + (1/kappa - 1) v v^T, v = gradient direction at the cycle start xc, kappa = sqrt(v^T H v) (one HVP); '
+                   'v and kappa are re-estimated every --precond_every iterations. OFF by default (plain L-BFGS unchanged).')
+    p.add_argument('--precond_full', action='store_true', help='as --precond_stiff but whiten with the full Hessian at each cycle start '
+                   '(n HVPs; P = V |Lambda|_floor^-1/2 V^T, eigenvalue floor --precond_floor)')
+    p.add_argument('--precond_every', type=int, default=50, help='L-BFGS iterations per preconditioned cycle')
+    p.add_argument('--precond_cycles', type=int, default=20, help='maximum preconditioned cycles (total iterations still capped by --maxiter)')
+    p.add_argument('--precond_floor', type=float, default=1.0, help='--precond_full: |eigenvalue| floor before the inverse square root')
+    p.add_argument('--newton_tr', action='store_true', help='TRUST-REGION NEWTON with the EXACT Hessian (2026-11-10, user): the dense '
+                   'Hessian of the same objective L-BFGS uses (all blocks; forward-over-reverse HVP columns, symmetrised), an exact '
+                   'eigen-decomposition trust-region step (handles indefinite H, hard case), stop on the Newton decrement '
+                   '(1/2 g^T H^-1 g < --newton_tol, H positive definite) or |g| < --newton_gtol -- NOT the relative-reduction rule. '
+                   'Logs objective, grad_l2, decrement, radius, eigen range per iteration; checkpoints best_params every iteration. '
+                   '--maxiter = Newton iterations. OFF by default.')
+    p.add_argument('--newton_tol', type=float, default=1e-3, help='--newton_tr: stop when the Newton decrement < this (nats)')
+    p.add_argument('--newton_gtol', type=float, default=1e-3, help='--newton_tr: stop when |g| < this')
+    p.add_argument('--newton_radius', type=float, default=.1, help='--newton_tr: initial trust radius (unconstrained coordinates)')
+    p.add_argument('--newton_radius_max', type=float, default=10., help='--newton_tr: largest trust radius')
+    p.add_argument('--newton_hbatch', type=int, default=1, help='--newton_tr: Hessian columns per vmapped HVP batch (1 = one at a time)')
+    p.add_argument('--newton_inner', type=int, default=30, help='--newton_tr: trust-region shrinks per iteration before giving up')
+    p.add_argument('--precond_tol', type=float, default=1e-3, help='stop the cycles when one cycle improves the objective by less than this (nats)')
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=False)
     root = Path(os.environ['TAKEOVER_CODE_ROOT'])
@@ -596,6 +843,9 @@ def main():
             print(json.dumps(dict(stage='cbc_source_bbl', kappa_east=_par['east']['kappa'], W_shape=list(_W.shape))), flush=True)
         if a.cbc_drift == 'lin':     # global detection drift per decade (nuisance gam ~ N(0,1)) in the existing gam slot
             ccnt['g'] = jnp.asarray((_yrs[cnt] - 1940.) / 10.); ccnt['npar'] = 4
+        # 2026-11-10 (audit A5-5): the circle-effect SD tau is FREE, log tau ~ N(0, 1) (was fixed at 1; the early-CBC predictive
+        # tail was far too light). One more slot, LAST in the CBC block; the prior is on log tau itself, so no Jacobian.
+        ccnt['has_gam'] = ccnt['npar'] == 4; ccnt['npar'] += 1
 
     _DUMP = {}; a._dump = _DUMP   # --curv_dump: arrays stashed by cbc_count_cost during an eager parts() call
 
@@ -607,7 +857,8 @@ def main():
         else:
             A = jnp.sum(Nl[ccnt['t'][:, None], ccnt['src']] * ccnt['w'], axis=1)
         vv = pw ** 2 * ccnt['v']
-        gam = cc[3] if ccnt['npar'] == 4 else 0.
+        gam = cc[3] if ccnt['has_gam'] else 0.
+        ltau = cc[-1]; tau = jnp.exp(ltau)
         base = s_ + gam * ccnt['g'] + pw * ccnt['le'] + .5 * vv + jnp.log(jnp.maximum(A, 1e-12))
         ph = 1. / ((1. + 1. / ph0) * jnp.exp(vv) - 1.)          # Var = mu + mu^2 [(1 + 1/phi) e^v - 1]
         yy = ccnt['y']; ci_ = ccnt['c']; nc = ccnt['n']
@@ -619,19 +870,19 @@ def main():
         f = lambda u: jnp.sum(ll(u)); d1 = jax.grad(f); d2 = lambda u: jax.jvp(d1, (u,), (jnp.ones_like(u),))[1]
         seg = lambda q: jax.ops.segment_sum(q, ci_, num_segments=nc)
 
-        def step(c, _):
-            u = c[ci_]; g = seg(d1(u)) - c; H = jnp.maximum(-seg(d2(u)), 0.) + 1.
+        def step(c, _):   # circle effect u = tau c, c ~ N(0, 1)
+            u = tau * c[ci_]; g = tau * seg(d1(u)) - c; H = tau ** 2 * jnp.maximum(-seg(d2(u)), 0.) + 1.
             return c + jnp.clip(g / H, -1., 1.), None
         # 2026-11-09: the inner solve's iteration count is a flag (default 40 = unchanged). The curvature profile found one-sided
         # jumps of ~1 nat in cbc_count_nll a fraction of a whitened sd from the mode; an under-converged clipped Newton makes
         # the circle effects (and so the Laplace nll) piecewise-smooth in the outer parameters.
         c, _ = jax.lax.scan(step, jnp.zeros(nc), None, length=int(a.cbc_inner_iters))
-        H = jnp.maximum(-seg(d2(c[ci_])), 0.)
-        nll = -f(c[ci_]) + .5 * jnp.sum(c ** 2) + .5 * jnp.sum(jnp.log1p(H))
+        H = tau ** 2 * jnp.maximum(-seg(d2(tau * c[ci_])), 0.)
+        nll = -f(tau * c[ci_]) + .5 * jnp.sum(c ** 2) + .5 * jnp.sum(jnp.log1p(H))
         if a.curv_dump:   # diagnostic only (run_curv evaluates parts EAGERLY in dump mode, so these are concrete arrays)
-            _DUMP.update(cbc_A=A, cbc_ll=ll(c[ci_]), cbc_c=c, cbc_y=yy, cbc_ci=ci_, cbc_t=ccnt['t'],
+            _DUMP.update(cbc_A=A, cbc_ll=ll(tau * c[ci_]), cbc_c=tau * c, cbc_y=yy, cbc_ci=ci_, cbc_t=ccnt['t'],
                          cbc_circ=ccnt.get('circ_row', ci_), N_land=Nl)
-        prior = .5 * ((pw - .6) / .3) ** 2 + .5 * lphi ** 2 + .5 * (s_ / 5.) ** 2 + .5 * gam ** 2
+        prior = .5 * ((pw - .6) / .3) ** 2 + .5 * lphi ** 2 + .5 * (s_ / 5.) ** 2 + .5 * gam ** 2 + .5 * ltau ** 2
         return nll + prior, nll
 
     def cbc_rate_cost(trace, cb):
@@ -700,7 +951,11 @@ def main():
     bbl = None
     if a.bbl:   # R83 port (Plan L C1)
         _bz = np.load(a.bbl); _yrs = np.asarray(sb.years); _K = int(_bz['K']); _Y = _bz['by'][:, None] + np.arange(1, _K + 1)[None, :]
+        # 2026-11-10 (audit A3-6 / A4-5): encounter year Y (Apr Y - Mar Y+1) holds the winter Y/Y+1, i.e. model step Y+1
+        # (Sa[t] and the epizootic amplitude[t] act between summer t-1 and summer t). yidx_s indexes survival / amplitude
+        # at Y+1 (clipped); yidx (Y) stays for the Hill density, N_Y = the pre-winter state of that same winter.
         bbl = dict(cell=jnp.asarray(_bz['cell']), yidx=jnp.asarray(np.clip(_Y - _yrs[0], 0, len(_yrs) - 1)),
+                   yidx_s=jnp.asarray(np.clip(_Y + 1 - _yrs[0], 0, len(_yrs) - 1)),
                    valid=jnp.asarray(_Y <= min(_yrs[-1], a.bbl_until)), n=jnp.asarray(_bz['n'], float),
                    m=jnp.asarray(np.where(_Y <= a.bbl_until, _bz['m'], 0.), float),
                    ridx=jnp.asarray(_bz['grp'][:, None] * 4 + np.digitize(_Y, [1980, 1995, 2006])),
@@ -721,13 +976,15 @@ def main():
         Sa = _land_sa(trace, bbl['sel'], bbl['n_land'])
         if 'growth_s_real' in trace:   # population_model.growth_kernel: banded adults survive at the LEARNED realised rate
             Sa = trace['growth_s_real']['value']          # (time, N_land), pre-disease, at that year's simulated density
+        ys, yn, cl = bbl['yidx_s'], bbl['yidx'], bbl['cell'][:, None]    # survival year (Y+1), density year (Y), cell
+        S = Sa[ys, cl]
         if a.bbl_disease and 'disease_mortality_amp' in trace:
             amp = trace['disease_mortality_amp']['value']
             amp = amp if amp.shape[-1] == bbl['n_land'] else jnp.reshape(amp, (len(sb.years), -1))[:, bbl['sel']]
             Nt = (trace['Na_grid']['value'] + trace['Nj_grid']['value'])[:, np.asarray(sb.rows), np.asarray(sb.cols)]
             hn_ = trace['disease_hill_n']['value']; kh = trace['disease_k_half']['value']
             hn = jnp.power(jnp.maximum(Nt, 0.) + 1e-12, hn_)
-            Sa = Sa * (1. - amp * hn / (hn + kh ** hn_))
+            S = S * (1. - amp[ys, cl] * (hn / (hn + kh ** hn_))[yn, cl])
         if 'survival_dd_c' in trace:   # adult_survival_dd: banded adults survive at the density-braked rate
             from src.model.density_regulation import crowding_argument
             _cs = jnp.reshape(trace['survival_dd_c']['value'], (len(sb.years), -1))
@@ -735,8 +992,8 @@ def main():
             if _cs.shape[1] != bbl['n_land']:
                 _cs, _Kl = _cs[:, bbl['sel']], _Kl[:, bbl['sel']]
             _Nt = (trace['Na_grid']['value'] + trace['Nj_grid']['value'])[:, np.asarray(sb.rows), np.asarray(sb.cols)]
-            Sa = Sa / (1. + _cs * crowding_argument(_Nt / jnp.maximum(_Kl, 1e-12)))
-        S = jnp.clip(Sa[bbl['yidx'], bbl['cell'][:, None]], 1e-6, 1 - 1e-6); S = jnp.where(bbl['valid'], S, 1.)
+            S = S / (1. + _cs[ys, cl] * crowding_argument(_Nt[yn, cl] / jnp.maximum(_Kl[ys, cl], 1e-12)))
+        S = jnp.clip(S, 1e-6, 1 - 1e-6); S = jnp.where(bbl['valid'], S, 1.)
         alive = jnp.exp(jnp.cumsum(jnp.log(S), 1) - jnp.log(S)); r = jax.nn.sigmoid(rlog[bbl['ridx']])
         P = jnp.where(bbl['valid'], alive * (1. - S) * r, 0.); never = jnp.clip(1. - P.sum(1), 1e-12, 1.)
         ll = jnp.sum(bbl['m'] * jnp.log(jnp.maximum(P, 1e-300))) + jnp.sum((bbl['n'] - bbl['m'].sum(1)) * jnp.log(never))
@@ -780,6 +1037,20 @@ def main():
                    scale=float(sb.data['pop_scalar']), SL=SL)
         print(json.dumps(dict(stage='specimens', rows=int(_z['w'].size), positive=int(_z['pos'].sum()),
                               weighted_absences=float(((1 - _z['pos']) * _z['w']).sum()), source=str(a.specimens))), flush=True)
+    if a.drop_pseudozeros:   # the pseudo-zero evidence must MOVE, not vanish (2026-11-09 absence-gap bug)
+        _pzm = np.asarray(sb.data['obs_obsroute_idx']) < 0
+        _yrs_i = np.asarray(sb.data['obs_time_indices'])[_pzm]
+        _lutc = {(int(r), int(c)): i for i, (r, c) in enumerate(zip(np.asarray(sb.rows), np.asarray(sb.cols)))}
+        _pzk = {(int(t), _lutc[(int(r), int(c))]) for t, r, c in zip(_yrs_i, np.asarray(sb.data['obs_rows'])[_pzm],
+                                                                       np.asarray(sb.data['obs_cols'])[_pzm]) if (int(r), int(c)) in _lutc}
+        _absk = set() if absn is None else {(int(t), _lutc[(int(r), int(c))]) for t, r, c in zip(np.asarray(za['t']), za['row'], za['col'])}
+        _spk = set()
+        if a.specimens:   # cell-years the specimen term scores: tmask[i, t] > 0 for rows with w > 0
+            _zs = np.load(a.specimens)
+            _spk = {(int(t), int(_zs['cell'][i])) for i in np.flatnonzero(_zs['w'] > 0) for t in np.flatnonzero(_zs['tmask'][i] > 0)}
+        _miss = _pzk - _absk - _spk
+        assert not _miss, f'--drop_pseudozeros: {len(_miss)} pseudo-zero cell-years are in neither --range_absence nor the specimen term'
+        print(json.dumps(dict(stage='pz_coverage', pz=len(_pzk), in_absence=len(_pzk & _absk), specimen_only=len((_pzk - _absk) & _spk))), flush=True)
     if a.natal:   # banding-movement likelihood (2026-11-07 night; module natal_lik.py by the lever-probe subagent, validated)
         import natal_lik as NLK
         _nr = np.load(a.natal)
@@ -828,7 +1099,7 @@ def main():
 
     def row_ll(u, mu0, phib, kap):    # NB2 log pmf at mean mu0 e^u, concentration phib * max(mu,1e-3)^kappa (the model's own)
         mu = mu0 * jnp.exp(u)
-        ph = phib * (jnp.power(jnp.maximum(mu, 1e-3), kap) if kappa_on else 1.)
+        ph = phib * (jnp.power(ap.smooth_mu_floor(mu), kap) if kappa_on else 1.)   # smooth floor (audit A5-1), as age_priors
         return (gammaln(y + ph) - gammaln(ph) - gammaln(y + 1.) + ph * (jnp.log(ph) - jnp.log(ph + mu))
                 + y * (jnp.log(jnp.maximum(mu, 1e-300)) - jnp.log(ph + mu)))
 
@@ -893,7 +1164,7 @@ def main():
             _E, wcost = wiggle(xw)
             mu0 = mu0 * jnp.exp(jnp.where(ywg['act'], _E[ywg['reg'], ywg['yi']], 0.))
         kap = trace['obs_conc_kappa']['value'] if kappa_on else 0.
-        phib = jnp.where(trn, trace['obs_concentration']['value'], 1.) / (jnp.power(jnp.maximum(mu0, 1e-3), kap) if kappa_on else 1.)
+        phib = jnp.where(trn, trace['obs_concentration']['value'], 1.) / (jnp.power(ap.smooth_mu_floor(mu0), kap) if kappa_on else 1.)
         nll_r, e, H, cond, nbad, emax = laplace(mu0, phib, kap, sg, m, e_init, alpha=rsk)
         if rsk is not None:   # weak prior on the skew-normal shape: alpha ~ N(0, 5^2)
             nll_r = nll_r + 0.5 * (rsk / 5.) ** 2
@@ -921,10 +1192,10 @@ def main():
             ecost = -jnp.sum(estab['has_lo'] * jnp.log(jnp.clip(1. - e_lo, 1e-9, 1.))) - jnp.sum(jnp.log(jnp.clip(e_hi, 1e-9, 1.)))
         acost = 0.
         if absn is not None:
-            Na = (trace['Na_grid']['value'] + trace['Nj_grid']['value'])[absn['t'], absn['r'], absn['c']] * absn['scale']
+            # 2026-11-10 (audit A3-1): the absence is the NB2 zero of a BBS-like route count (pzfull replaces the pseudo-zero
+            # BBS rows), so its mean is the BBS mean: s x the breeders A_t (Na_grid), not the post-breeding total.
+            Na = trace['Na_grid']['value'][absn['t'], absn['r'], absn['c']] * absn['scale']
             acost = jnp.sum(absn['w'] * a.presence_k * jnp.log1p(jnp.maximum(Na, 0.) / a.presence_k))
-            if 'obs' in trace:   # the old pseudo-zeros are replaced: remove their contribution (rows with no route id)
-                pass
         rpcost = 0.
         if rprs is not None:
             Np = (trace['Na_grid']['value'] + trace['Nj_grid']['value'])[rprs['t'], rprs['r'], rprs['c']] * rprs['scale']
@@ -978,7 +1249,7 @@ def main():
         return obj, dict(trough_cost=jnp.asarray(tcost, float), trough_D=jnp.asarray(tD, float), specimen_nll=jnp.asarray(snll, float),
                          native_viable_cost=jnp.asarray(nvcost, float),
                          route_skew=jnp.asarray(0. if rsk is None else rsk, float),
-                         natal_cost=jnp.asarray(ncost, float), natal_juv_ll=jnp.asarray(njuv, float), natal_adult_ll=jnp.asarray(nad, float),cbc_rate_nll=jnp.asarray(cnll, float), cbc_count_nll=jnp.asarray(cc_nll, float), bbl_nll=jnp.asarray(bnll, float), depression_cost=jnp.asarray(dcost, float),
+                         natal_cost=jnp.asarray(ncost, float), natal_juv_ll=jnp.asarray(njuv, float), natal_adult_ll=jnp.asarray(nad, float),cbc_rate_nll=jnp.asarray(cnll, float), cbc_count_nll=jnp.asarray(cc_nll, float), cbc_circle_sd=jnp.asarray(1. if cc3 is None else jnp.exp(cc3[-1]), float), bbl_nll=jnp.asarray(bnll, float), depression_cost=jnp.asarray(dcost, float),
                          depression_y1=jnp.exp(dlr[0]), depression_y3=jnp.exp(dlr[2]), depression_y5=jnp.exp(dlr[4]),
                          cbc_s=jnp.asarray(0. if cb is None else cb[0], float), cbc_p=jnp.asarray(0. if cb is None else cb[1], float),
                          cbc_logphi=jnp.asarray(0. if cb is None else cb[2], float),
@@ -1027,9 +1298,11 @@ marginal_obs=nll_r, conditional_obs=cond, nest=-nest, nonfinite_rows=nbad, e_abs
         _A = (_Nl[np.asarray(ccnt['t'])[:, None], np.asarray(ccnt['src'])] * np.asarray(ccnt['w'])).sum(1) * np.exp(.6 * np.asarray(ccnt['le']))
         s0 = float(np.log(max(float(np.asarray(ccnt['y']).sum()), 1.) / max(float(_A.sum()), 1e-12)))
         _rc = _resume('laplace_cbc_counts', ccnt['npar'])   # resume the saved CBC count parameters (2026-11-07 fix)
-        if _rc is None and ccnt['npar'] == 4:               # 3-parameter init + new drift slot: resume and start gam at 0
-            _rc = _resume('laplace_cbc_counts', 3); _rc = None if _rc is None else np.append(_rc, 0.)
-        x0 = np.append(x0, _rc if _rc is not None else [s0, .6, 0.] + ([0.] if ccnt['npar'] == 4 else []))
+        if _rc is None:                                     # init without the log-tau slot (pre 2026-11-10): start tau at 1
+            _rc = _resume('laplace_cbc_counts', ccnt['npar'] - 1); _rc = None if _rc is None else np.append(_rc, 0.)
+        if _rc is None and ccnt['has_gam']:                 # 3-parameter init + new drift slot: resume and start gam at 0
+            _rc = _resume('laplace_cbc_counts', 3); _rc = None if _rc is None else np.append(_rc, [0., 0.])
+        x0 = np.append(x0, _rc if _rc is not None else [s0, .6, 0.] + ([0.] if ccnt['has_gam'] else []) + [0.])
         print(json.dumps(dict(stage='cbc_counts_init', s0=s0, resumed=_rc is not None)), flush=True)
     if ywg is not None:   # z = 0, s = the half-normal scale; resumes from a saved wiggle if the init carries one
         _xw = np.append(np.zeros(3 * ywg['nY']), np.log(a.year_wiggle))
@@ -1092,13 +1365,18 @@ marginal_obs=nll_r, conditional_obs=cond, nest=-nest, nonfinite_rows=nbad, e_abs
         return
     if a.agh:   # LAPLACE ACCURACY (review item 5): per-route adaptive Gauss-Hermite vs Laplace at --init
         xj = jnp.asarray(x0)
+        # 2026-11-10 (audit A3-11): drop the unconstrained tail blocks first, in parts()' order, or the coordinate split fails
+        _n_tail = ((1 if a.route_skew else 0) + ((4 if a.specimen_counts else 3) if spc is not None else 0)
+                   + (2 if nat is not None else 0) + (ywg['n'] if ywg is not None else 0)
+                   + (ccnt['npar'] if ccnt is not None else 0) + (12 if bbl is not None else 0) + (3 if crate is not None else 0))
+        xj = xj[:xj.size - _n_tail]
         xx, m = (xj[:-1], xj[-1]) if a.route_mean else (xj, 0.)
         xs, lsg = (xx, jnp.log(sigma0)) if a.fix_sigma else (xx[:-1], xx[-1])
         sg = jnp.exp(lsg)
         lp, trace = log_density(array_model, (), {'arrays': arrays}, coords.constrain(xs))
         mu0 = jnp.where(trn, trace['expected_obs']['value'], 1.)
         kap = trace['obs_conc_kappa']['value'] if kappa_on else 0.
-        phib = jnp.where(trn, trace['obs_concentration']['value'], 1.) / (jnp.power(jnp.maximum(mu0, 1e-3), kap) if kappa_on else 1.)
+        phib = jnp.where(trn, trace['obs_concentration']['value'], 1.) / (jnp.power(ap.smooth_mu_floor(mu0), kap) if kappa_on else 1.)
         _, e, H, _, _, _ = laplace(mu0, phib, kap, sg, m)
         seg = lambda v: jax.ops.segment_sum(jnp.where(on, v, 0.), idc, num_segments=n_route)
         fr = lambda ee: seg(w * row_ll(jnp.where(on, m + sg * ee[idc], 0.), mu0, phib, kap))   # per-route log-lik
@@ -1240,13 +1518,19 @@ marginal_obs=nll_r, conditional_obs=cond, nest=-nest, nonfinite_rows=nbad, e_abs
     f0, _ = fun(x0)
     print(json.dumps(dict(stage='start', objective=f0, n=int(x0.size), sigma0=sigma0, **{k: float(v) for k, v in d0.items()},
                           sec=round(time.time() - t0, 1))), flush=True)
-    res = minimize(fun, x0, jac=True, method='L-BFGS-B', callback=callback,
-                   options=dict(maxiter=a.maxiter, maxcor=a.maxcor, maxls=40, ftol=1e-12, gtol=1e-4))
+    if a.newton_tr:
+        res = run_newton(a, fun, best, n, parts, _E, jax, jnp, save, trace_f, t0)
+    elif a.precond_stiff or a.precond_full:
+        res = run_precond(a, fun, callback, best, n, x0, parts, _E, vg, jax, jnp, minimize, t0)
+    else:
+        res = minimize(fun, x0, jac=True, method='L-BFGS-B', callback=callback,
+                       options=dict(maxiter=a.maxiter, maxcor=a.maxcor, maxls=40, ftol=1e-12, gtol=1e-4))
     d, e = save(best['x'])
     out = dict(objective=best['objective'], **{k: float(v) for k, v in d.items()}, route_sd=float(np.std(np.asarray(e)) * float(d['sigma'])),
                gradient_l2=best['gnorm'], gradient_max=best['gmax'], iterations=n['it'], f_evals=n['f'], message=str(res.message),
                success=bool(res.success), start_objective=f0, init=str(a.init), config=os.environ.get('AGE_MODEL_CONFIG'),
-               fixed_sites=fixed, fix_sigma=a.fix_sigma, sigma0=sigma0, seconds=round(time.time() - t0))
+               fixed_sites=fixed, fix_sigma=a.fix_sigma, sigma0=sigma0, seconds=round(time.time() - t0),
+               code_md5=code_md5())   # audit A5-10: which code produced this fit
     (a.out / 'result.json').write_text(json.dumps(out, indent=1) + '\n'); print(json.dumps(out), flush=True)
 
 

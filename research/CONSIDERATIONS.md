@@ -6,6 +6,9 @@
 
 - **G16 Founders are pinned by plausibility, and the 1951 start is justified by founder sensitivity.** (User, November 9.) The 1951 founder number is a historical constant shared by all kernels, never a fit-preferred value outside the plausible band (J110's preferred ~3,600 land-corrected birds is short-kernel compensation, like its high lambda; G15). Working pin: log_inv_total -1.7228 = ~650 birds in the release cells (PIF 40 M bridge, land-corrected; Elliott & Arbib's ~280 known birds in 1951 is an undercount, band 280-560 doubled for that). The free J200 fit lands at ~670 birds; J330 is best at this pin; J110 slightly better than at ~320. Two reasons for starting in 1951 rather than 1940: (1) the 1940 release size was never recorded (dealers' cage birds), whereas 1951 has a census anchor; (2) the model is very sensitive to founder number (J200: objective moves up to ~80, trough D by .05, ETF rise x1.40 -> x1.27 across founder settings), so an anchored starting population matters. Bird numbers depend on the bridge: PIF (species detection distance ~125 m) is right; the older route-sampling convention used the 400 m protocol radius (10x too much area) and the typical-route scale (2.04x).
 
+- **G17 Mexico is a launching point; its occupancy trades against an empty early East.** (User, November 10.) A well-occupied native Mexico seeds premature northward and eastward spread through the pre-1902 spin-up and the early decades (stall diagnosis 11-10: a ~+.10 rise in Mexican-highland lambda leaked birds into 1,037 eastern cells by 1902). Fits therefore tend to under-value early Mexico (82-87 of 126 specimen detections before the 11-10 fixes; 97.7 in FINAL2 after the spin-up age-split fix removed an inflated 1902 state) [likely]. Treat Mexican under-prediction as a tension with the invasion record, not a Mexican data problem, until tested. Communicate model sensitivities explicitly: a supplementary "sensitivities and failure modes" section (Mexico-East leak; colony take-off cliff at the Allee edge; habitat-model training-draw sensitivity; kernel fragility, J330 most) and a Discussion paragraph on the launching-point structure.
+  - Tested 2026-11-10 (Mexico profile, FINAL3 objective): the launching-point trade is NOT supported at the final model. Up-weighting Mexican specimens x8 costs +32.5, paid by US specimens (+30) and western BBS (+17); the extra Mexican birds come out of California / Deserts / NW Forested Mountains, while the early East and Plains do not change (no occupied cell east of 95 W before 1951; Mexican lambda +.09). Releasing the weight returns to the FINAL3 mode within .12. Present Mexican under-prediction as a Mexico-vs-US specimen-ratio tension (one detection scale per era) with a within-West trade-off [likely]. The stall-era leak likely stopped firing with the spin-up age-split fix [likely]. Direct leak test (specimen scale held fixed) not run.
+
 ## Added 2026-11-08: absolute calibration of the Allee scale and K
 
 - **G14 Relate n50 and K to the literature only through the absolute (PIF) bridge.** Veit & Lewis 1996 (p. 263) work in birds/km2: K* ~3.8, and mate-finding r = .05 / .15 / .25 is a sensitivity grid. They chose .15 by fitting the spread rate, so n50 = r/2 = .025 / .075 / .125, which is .0197 K* at the chosen value. The pre-11-08 records moved this into our units by a *K ratio*: .0197 x our median K (3.0 route counts) gave E055's pin of .059 route counts. That borrows V&L's K*/n50 shape, not their absolute density. It is not a literature bound; for example, ".02 route counts" was our conversion of their weakest tested r. The absolute bridge (`research/exp/invasion_sandbox/abs_calib.py`) calibrates the model's 2010-19 US + Canada total to Partners in Flight (~40 M House Finches; 20 M low): 1 mean-route count = .735 [.367] birds/km2. Internally, q = 41.7 mean-route counts per internal unit (pop_scalar 20 x Jensen factor e^{sigma^2/2} 2.06). On that scale (40 M [20 M]):
@@ -224,3 +227,98 @@ Items are numbered so records can cite them (e.g. "considerations: G3, M1, M6").
   County-level confirmation (E080): Great Plains census vs LUH3 irrigated share, rank agreement -0.07 (1929) and 0.17
   (1939), trend 1929-82 x6.2 vs x2.1. LUH3 CROPLAND by contrast agrees well with the census TOTAL cropland (levels
   0.90-0.95, regional trends within a few percent, county change 0.5-0.7) -- the problem is irrigation, not cover.
+
+- Source-sink reach beyond dispersal distance (user, 2026-11-17). Many ecologists hold that source-sink dynamics cannot
+  structure a range beyond the species' mean dispersal distance; it is unclear whether that means the mean over dispersers
+  or over all individuals (stayers at 0), so report both, for juveniles and adults, per posterior draw. Sinks must be
+  OCCUPIED sinks: mated fraction >= .5 (density >= Allee n50) in at least half an era's years; eras can be changed or
+  multiplied if uninformative. Run every sink definition (potential lambda, Runge C, C < .95, local lambda, true/pseudo).
+  Per CEC Level I/II ecoregion: nearest occupied source to each occupied sink (max, breeder-weighted quantiles, share beyond
+  1x/2x each yardstick). East (release) and west (native) lineages have different kernels' geometry and mix in the Plains,
+  so distances should be split by lineage. Supply must be MULTI-GENERATIONAL: stepping-stone persistence through chains of
+  sinks is the point, so a one-step "share of immigrants from sources" is insufficient; trace ancestry over generations.
+- Geographic ancestry decomposition (user, 2026-11-17: "I love this idea"). With the fitted per-capita rates fixed the update is
+  linear, so every cell's breeders can be attributed exactly to ancestor locations at any earlier year (expected neutral
+  ancestry, no drift). Compute it for EVERY cell, then aggregate (ecoregions, transects) for communication; summarise as
+  ancestry-weighted distance quantiles, share within 1x/2x the dispersal yardsticks, share in strong sources by lag, east/west.
+  It is attribution, not dependence: the export-cut counterfactual remains the test of whether sources structure the range.
+- No extremely immobile populations, in ANY model (user, 2026-11-20). Every model variant (learned, fixed, reference, regional)
+  must keep a realistic floor on movement: even a particularly sedentary sub-population sends out a fair number of prospecting
+  juveniles, so near-zero leaving (e.g. a western juvenile kernel with mean ~4 km and ~92% staying, the records-fallback built
+  from only 4 movers) is biologically unrealistic and is not an admissible setting. It is also numerically harmful: with
+  near-immobile kernels, isolated pockets colonise late and are still tiny and growing exponentially when surveyed, so their
+  predicted counts become exponentially sensitive to the parameters. Observed case (2026-11-20 REF stall): lower Fraser
+  Valley, BC (~49 N, 122 W), 1968-75, curvature ~8e9 along a random direction vs ~2e5 at mode B, which stalls L-BFGS.
+  Numerical fragility tracks biological fragility (unrescued small populations). Consequences: (i) constrain sedentary
+  kernels/departure from below (prior or floor) in every design; (ii) treat local extreme stiffness or route-effect
+  hypersensitivity as a diagnostic of implausibly low movement; (iii) when comparing learned vs constrained dispersal, check
+  that the optimiser was not steered away from low-movement regions by this stiffness rather than by the data.
+
+## Added 2026-12-08: why each rate's private habitat term is time-invariant
+
+- User's rationale (12-08, reconstructed from memory of the 11-22/23 design; the 11-22 sandbox entry records only the
+  implementation, "LEVEL coefficients get a private deviation; within-cell readout stays shared"). Extra per-rate freedom is
+  driven almost entirely by the dense modern evidence on fine-grained spatial structure. Applied to each year's community,
+  it could contort the early decades, which are poorly supervised and which the model is meant to smooth. Past DESK
+  experience supports the distrust: the first, more optimistic versions were trained on modern spatial structure alone
+  (eBird, not BBS) and used space-for-time substitution, and they predicted BBS change over time very poorly. Letting the
+  model raise its amplitude to overfit densely observed modern abundance structure therefore fits a smoothing model badly.
+  Yet fine-grained spatial structure must be right, because the project's point is that it interacts with movement. The
+  private term on the 1996-2025 mean community (Z_ref) is the practical compromise: spatial freedom without temporal freedom.
+- Consequences to keep in view (Claude, 12-08): (i) each rate's modern spatial departure from the shared map is carried
+  unchanged into 1902-1965; small for the demographic rates (prior sd .2), substantial for capacity (sd 1); (ii) the shared
+  term still uses one amplitude per rate for differences in space and change over time alike, so dense modern spatial
+  evidence can still raise the amplitude that scales the rate's history; the correlation floors and the strong prior limit
+  this, but nothing rescales change separately; (iii) the per-rate prior sds are fixed hyperparameters (.2 demographic, 1
+  capacity: "strong prior" rule of 11-19 and "= base K freedom"), not learned.
+- Paper: Methods should state the time-invariance as a design choice with this reason; Results must not say space and time
+  are measured on one scale (true of the shared term only) or that separate scales are learned.
+
+## Added 2026-12-08: why capacity has a floor (K_min = 0.231 route counts)
+
+User's rationale (12-08, Methods read-through). In a cell with enough viable habitat to be a source, the resources that set K do not fall smoothly to a vanishingly small fraction (other K-setting factors are unlikely to operate at extremely small K). If resources really were that scarce, the shortage would not act only on fecundity and departure, as K does in the model; it would lower survival too, and the cell would be a sink, which the model expresses through potential growth. Without a floor, the fit instead uses a quirk of the deterministic Allee term: it can shrink K toward the mate-finding density so a viable cell stays empty (Allee-dead), explaining absence without lambda < 1. This is the same mechanism as the standing concern that K collapse hides sinks. Within-cell heterogeneity (towns, riparian strips) was discussed as a reason but the user was unsure it is valid on its own; it is at most the same argument at finer scale. Recorded history: SANDBOX_INVASION_SHAPE 11-06 "Allee-dead creeping up"; the quarter floor fit equal or better on all kernels. The floor does not change potential growth, so habitat-sink maps are unaffected.
+
+## Added 2026-12-08: residents and mobile adults are fixed types (mover-stayer)
+
+The resident share psi sorts each young bird once, after its first winter; mobile adults stay mobile for life at a constant yearly departure probability (Methods eq. 6d). This is a mover-stayer mixture (Blumen et al. 1955; two-group fish diffusion, Skalski & Gilliam 2000; Fraser et al. 2001; Petrovskii & Morozov 2009 -- from memory, not yet in vault), mostly used over short spans. Over a bird's life, breeding dispersal falls with age and after breeding success, so lifelong mobility is the unrealistic part.
+- Symptom to watch: at CAND2_F psi = 0.56 and mobile adults leave at L_out_A = 0.362/yr; population-level adult leaving ~0.16 vs small-passerine breeding dispersal ~0.03-0.05. The fit may only be able to make adults move by keeping a permanently restless class.
+- Candidate structural lever (user decision, needs refit): let surviving mobile adults become residents each year with their own probability (separate from natal psi, strong prior). Resident share is bounded by mortality (same psi=.56 yearly, S_a~.6 -> ~0.76 steady state, not runaway). Side effects: residents ignore crowding but count in A/K, so crowded cells shed adults more slowly (more adjustment through fecundity); settlers at fronts become residents, possibly slowing spread.
+- Discussed 12-08 during the Methods read-through; Methods states "stays mobile for life" so the assumption is visible.
+- 12-08 decision (user): B1 is built as ONE psi applied every year to every mobile bird that survives a winter, with no separate adult settling probability. The psi prior is re-derived as a yearly settling rate from the same Wilson & Brown 2012 data. Why one term: no new parameter to identify against psi, breeding dispersal falls with age by construction, and residency stays bounded by mortality.
+
+## Added 2026-12-08: leaving priors act on landing cells, the literature measures settled cells
+
+The four leaving priors (IG(15, .), Methods eq. 30 / SI S48b) were converted from published recapture distances as the probability that a move from a point uniform in a 54-km square ENDS outside it -- i.e. where the bird was found (settled). In the model they act on L = departure x (1 - k(0)), the share of departers whose KERNEL LANDING cell differs from the origin, before the 3x3 settlement of eq. 9. Ledger 291 (LEAVECHECK, 12-02, established): settlement moves .83-.86 of own-cell landers out of the origin and returns .07-.12 of leavers, so realized leaving after settlement is 1.3-1.45x the landing-cell L (2010-25: juv native .079, outside .343; adult native .313, outside .146). Consequence: the priors are effectively ~30-45% looser (allow more realized leaving) than the literature values they encode. Not acted on as of 12-08. Options (user decision): (a) state the mismatch in SI S5/S10; (b) put the prior on realized leaving after settlement (state-dependent: depends on the K pattern around each cell, so it would need an evaluation set, e.g. breeder-weighted at the fit) -- refit; (c) rescale the prior modes by ~1/1.35 as an approximation. Found during the Methods read-through when checking "which is what band recoveries measure".
+
+## Added 2026-12-09: true sinks, pseudo-sinks and contribution are distinct, and none is secondary (user)
+
+- True sinks are habitat sinks: potential growth below 1, so they empty without immigrants (ledger 702). Report them first by OCCUPIED CELLS, because correlative SDMs model occupancy. Give all land cells and breeders beside that. In 2010–25 they are 39% of occupied cells and 6% of breeders.
+- Pseudo-sinks (Watkinson & Sutherland 1995): viable habitat with Runge contribution below 1 that persists when closed. CORRECTED 12-09 (tail test T5): closed they settle NEAR their present density (N/N_closed breeder-weighted 1.04 GP and West, 1.38 ETF; N/K .62 GP). The earlier "about three times" read the import-cut (immigration stopped, emigration kept: falls to ~.36), which is a different experiment. Exchange both ways sets their density. They are 22% of occupied cells and 42% of breeders.
+- Allee-dead band: viable by potential growth but unable to persist closed because of mate limitation. That is 23 occupied cells (0.4% of breeders), mostly on the Plains. CORRECTED 12-09 (user): this is probably NOT an ecological category. It is likely the fit exploiting the deterministic Allee term to make a class of weak, low-occupancy sinks without potential growth < 1, the same quirk the capacity floor targets (12-08 entry above). Do not present it as a finding or a category. Diagnostics requested: pile-up of potential growth inside the band, K at the floor, records held in band cells, decade series.
+- The user, 12-09: contribution and pseudo-sinks "are a core part of the story of how demographic structure and movement process interact. They just should not be lazily conflated." Never pool true sinks and pseudo-sinks into "sinks". Never call contribution a better or fuller sink measure. Each class answers its own question:
+  - habitat: can a place sustain itself;
+  - contribution: who supplies whom;
+  - pseudo-sinks: how immigration reshapes density in good habitat.
+- Old v19 text to replace: Results line 71 ("many more sinks than habitat alone indicates") and Discussion line 95 ("82% of Plains breeders ... as a correlative model ... would suggest").
+- 12-09 (user): three lenses of significance, kept distinct.
+  - (1) BINARY occupancy / range-limit lens. A range is a binary simplification, and we don't produce one for the mixed modern Plains. Hypothesis to vet: occupied true sinks, and so range limits, are set by the long tail of the kernel coupling abundant core sources to weak distant sinks, not by mean dispersal distance. The user calls this a takeaway ecologists will understand, IF it survives vetting. Wonders whether a mid-century decade gives a cleaner range-limit-vs-niche case (Plains occupied before viable habitat connects), though suspects Plains improvement preceded occupancy. Test pre-registered with the results agent: tail cut, tail fold, mean-matched thin kernels, immigrant origins, decade series.
+  - (2) Breeder-mass lens.
+  - (3) Contribution / demographic-flow lens: pseudo-sinks held above their own level, sources exporting.
+  - Potential growth is the cell-by-cell measure that is better than a range.
+- 12-09 update (ledger 705/708): the capacity floor works as intended (user: "Great! The floor is working").
+  - The floor sits at 12.2 true n50, mated fraction .9917, so the Allee-dead band is potential growth 1.000–1.008: 23 land cells, .2% of breeders.
+  - No pile-up of cells in the band, and K is never at the floor in band cells.
+  - The 30 viable cells that fail closed are bistable. Immigrants hold them below their Allee threshold at about 1–2 n50. They carry almost no data and are not band cells.
+  - Corrected sink table (v3): true sinks are 43% of occupied cells (49% on the Plains) and 6% of breeders.
+- 12-09 tail-vs-mean verdict (ledger 711-713, CAND2_F; same structure on the corrected base and A7). The user's core-plus-tail hypothesis is mostly NOT supported.
+  - The mean distance carries most of the occupied true sinks. A same-mean Gaussian keeps 90% (GP 86%).
+  - Relays and tail are about additive.
+  - Weak sinks are fed by long moves, but from ordinary sources, pseudo-sinks and other sinks. Core sources supply 18%.
+  - Overshoot does not scale with tail or leaving: the native edge overshoots more in native units.
+  - The same-mean exponential is NOT a thin-tail test (~5% beyond 3 means vs 6.5% fitted). Quote the Gaussian only.
+  - The pre-1951 Plains is the clean range-vs-niche case. Viable land rose 12% to 41% (1900s-60s) while occupancy stayed at 27-31%.
+  - Manuscript rewritten to this (v19 change log 12-09).
+
+## Added 2026-12-10: why the epizootic switches on over three years (user)
+
+The disease mortality ramps in with a smoothstep over 3 years from the onset year (Methods eq. 14b, T((t - t_on)/3)). The literature suggests mortality reached most of its strength within about a year of arrival in the East (Nolan et al. 1998: 60% of Auburn finches affected within a year; Dhondt et al. 2006: Ohio/Illinois/Indiana sick-days 0.9% -> 28% Feb 1995 -> Feb 1996), and the 2.5-3 year abundance declines (Hochachka & Dhondt 2000; Dhondt et al. 2006) measure ramp plus population response, so they only cap the ramp. The user (12-10) judges 3 years reasonable anyway: (1) people notice and measure the disease with a lag, so the arrival map may run late; (2) the fitted onset offsets absorb part of any slowness; (3) a sharp ramp would break somewhere in the country where the arrival map is not precise enough, and (4) it would make the posterior extremely stiff. A 1-year ramp was then proposed as a refit test, but the records already cover it (I missed them; corrected 12-10): SANDBOX_INVASION_SHAPE_2026-11 ~4316 (11-05: compact 2-, 3- and 6-yr onsets and a matched sigmoid fit the same, 'sharpness, not timing, matters'), ~4353 (the sharp onset makes the fit 4-10x stiffer, established by Hessian-vector products), ~6366-6372 (under the 3-yr gate the first-year drop is already too abrupt against Hochachka & Dhondt's decline curve, model .57 vs .83; H&D imply a ~1-yr lag before the decline), and R88/R97 (sigmoid gate at a ~1.2-yr prior). The 1-year test was cancelled. So the abundance record argues against a sharper ramp, not for it.

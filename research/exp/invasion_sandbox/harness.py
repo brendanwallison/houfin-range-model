@@ -224,6 +224,17 @@ class Sandbox:
         self.data = data = load_data(cfg['input_dir'], target_device=jax.devices()[0], precision=PRECISION,
                                      verbose=False)
         params, _ = load_map_params(refined); self.lat = auto_delta_params_to_latents(params)
+        # 2026-11-10 (readout audit): drop base latents that are DETERMINISTIC sites of the current model. Readouts pass
+        # sb.lat to handlers.substitute (and numpyro Predictive substitutes posterior samples), which overwrites deterministic
+        # values too: e.g. the refined checkpoint's sampled obs_fledgling_weight (.137) replaced the fixed rho_fl = 0
+        # (observation.fledgling_weight_fixed, D7) in every substitute-based readout's expected counts.
+        _tr0 = handlers.trace(handlers.seed(handlers.condition(ap.build_model_2d, data=self.lat), rng_seed=0)).get_trace(
+            data=data, prior_scale=1.)
+        self.dropped_deterministic = sorted(k for k in self.lat if k in _tr0 and _tr0[k]['type'] == 'deterministic')
+        self.lat = {k: v for k, v in self.lat.items() if k not in self.dropped_deterministic}
+        del _tr0
+        if self.dropped_deterministic:
+            print(json.dumps(dict(stage='harness_dropped_deterministic_latents', names=self.dropped_deterministic)), flush=True)
         if PRECISION != 'float64':
             self.lat = {k: (np.asarray(v, np.float32) if np.issubdtype(np.asarray(v).dtype, np.floating) else v)
                         for k, v in self.lat.items()}

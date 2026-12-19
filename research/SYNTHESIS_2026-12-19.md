@@ -87,9 +87,12 @@ At HERRPIN05's optimum the slope on native juvenile leaving is +108.6 (prior +18
 | HERRPIN05 | 1 | .349, pinned | 226,179 | better, with one fewer free coordinate |
 | HERRS50 | .5 | .148 | 227,279 | |
 | HERRS25 | .25 | .057 | — | collapsed further despite the strongest prior |
-| HERRREL05 | 1 | free, from .349 | running | release test |
+| HERRREL05 | 1 | .334 (free, from .349) | 226,174 | stalled at a discontinuity (row 1134) |
+| HERRS50REL | .5 | .188 (from .349) | 227,835 | +556 vs HERRS50; correction twice as large |
 
-HERR05's low-movement end point is worse than a high-movement point the free model can reach, so the optimizer stalls in different basins depending on its path. **A stronger prior does not monotonically protect movement**: scale .25 collapsed more than .5. That ordering is not explained (unknown). One possibility: less habitat freedom makes the optimizer reach for movement earlier.
+HERR05's low-movement end point is worse than a high-movement point the free model can reach, so the optimizer stalls in different basins depending on its path.
+
+**Caveat (row 1134, established): none of these fits converged.** Every habitat-error fit stopped on L-BFGS's relative-reduction test with gradient norms of 160–600 (the leader without the field: ~1). HERRREL05 stopped at a point where the objective jumps by thousands for a 10⁻⁵ step in the habitat readout, which is a discontinuity. Scale .5 from the high-movement start (HERRS50REL) ended +556 worse than HERRS50, keeping a correction twice as large. So part of what looks like multiple basins may be stall points on a rough surface. Locating and smoothing the roughness comes before any VI or SMC-HMC on this model. **A stronger prior does not monotonically protect movement**: scale .25 collapsed more than .5. That ordering is not explained (unknown). One possibility: less habitat freedom makes the optimizer reach for movement earlier.
 
 **2e. The habitat-error field changes the source–sink picture where it matters (established numbers).**
 - Recent Plains, comparing HERRPIN05 / HERR05 / HERRS50 with FINDW05:

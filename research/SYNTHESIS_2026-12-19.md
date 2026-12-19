@@ -70,7 +70,10 @@ Yet it buys three things:
 | scale 1, leaving pinned (HERRPIN05) | 39% | 63% | 35% | 47% |
 | scale 1, leaving free (HERR05) | 19% | 36% | 30% | 32% |
 
-Scale .5 is about half (6–11% of habitat-score spread; vital-rate numbers computing). You judged scale 1 absurd and .5 appropriate (12-19).
+| scale .5 (HERRS50) | 11% | 21% | 17% | 18% (median capacity change ×1.14) |
+| scale .25 (HERRS25) | 9% | 18% | 10% | 10% |
+
+At scale .5 the correction is moderate in both habitat scores (6–11%) and vital rates (11–21%; correlation with the uncorrected fields ≥ .98). You judged scale 1 absurd and .5 appropriate (12-19). Juvenile survival is the most corrected rate at every scale.
 
 **2c. The error field and native movement are substitutes (established for the trade, likely for the mechanism).** Both explain why neighbouring cells differ in abundance: movement by spreading birds from rich to poor cells, the field by shifting the cells' quality in place. Holding leaving high (HERRPIN05) forces a larger habitat correction (juvenile survival 63% vs 36%). Letting leaving fall (HERR05) needs less correction.
 
@@ -161,7 +164,7 @@ Its VI is running (mean-field at about halfway).
 
 What still has to be shown before locking it:
 1. **HERRS50REL (running):** scale .5 started from the high-movement side. If it also settles near .15, inside the prior, and scores at least as well as HERRS50, scale .5 has one basin in the movement direction that matters. If it stays high, there are two basins, and the posterior work (§4) must handle both.
-2. **Vital-rate magnitude at .5 (computing):** confirms the halving seen in habitat scores.
+2. **Vital-rate magnitude at .5 (done):** 11–21% of across-cell spread, against 35–63% at scale 1 with leaving pinned (§2b). Moderate, as intended.
 3. **Adult kernels:** every error-field fit shrinks the native adult kernel (31–33 km vs 59) and changes introduced adult kernels. Not yet understood (unknown). Read against the adult leaving prior (peak .06).
 4. **The bridge-era Plains:** with the field, 1966–93 Plains sinks rise and early Plains become a source in HERR05. That changes a headline claim, and withheld BBS cannot arbitrate it (§1a). The movement records, early CBC and specimens, which improved with the field, are the relevant evidence. Their per-region split is the next diagnostic.
 

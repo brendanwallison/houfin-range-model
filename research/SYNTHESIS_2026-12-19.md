@@ -1,4 +1,4 @@
-# Synthesis for locking the final model (12-19, rows 955–1133)
+# Synthesis for locking the final model (12-19, rows 955–1136)
 
 Written for the author, to decide the final model. It reads the round from the corrected model (12-14) to the habitat-error arms (12-19) as one set of experiments. Each run is treated as evidence about the model, the data and the posterior, not as an accept/reject case. Ledger rows are given as R###. Labels: **established** (measured directly), **likely** (mechanism supported but not tested in isolation), **unknown**.
 
@@ -139,6 +139,13 @@ For VI and SMC-HMC, the experiments map the ridges directly.
 3. **Disease severity level vs recovery (likely, R1115).** Loosening the ceiling moved severity off saturation and slowed recovery. Expect a correlated pair.
 4. **Route offsets vs process (established).** Fixed by the route-SD .5 choice. If SD were sampled it would be a strong ridge (SD .1 to 1 changes withheld by over 1,000).
 5. **Native kernel shape at its prior wall (likely).** The z values of 2–5 SD mean the posterior for shape is prior-limited on one side. Intervals for native kernel quantities are prior-driven.
+6. **Allee knife edges at range edges (established, rows 1135–1136).** This is the deepest finding of the night.
+   - HERRREL05's "discontinuity" is one cell at the northeast edge of the western native range. From 1902 to about 1916 it sits on the Allee threshold, which is an unstable equilibrium.
+   - A 10⁻⁵ change in habitat decides whether the West breaks out of its range edge: 791 cells differ by 1992, and the objective by 2,190.
+   - Every habitat-error end point lies within ~10⁻⁴ of such switches. The leader is smooth up to 10⁻³.
+   - Mechanism (likely): the error field gives the optimizer per-cell control of edge habitat, and it uses that control to park edge cells at the threshold, where escape timing is tunable.
+   - The switch is a dynamical bifurcation, not a kink, so smoothing functions cannot remove it.
+   - Consequences: gradient fits stall among knife edges, and HMC and gradient-based VI cannot run on this surface as it stands. The barrier logic of the paper rests on exactly these edge dynamics.
 
 **Practical consequences for the error-field model:**
 - About 19,400 coordinates. The current setup builds a dense finite-difference Hessian, and the SMC calibration scales the same way; both are infeasible at that size. Plan: exact Hessian on the 415 core coordinates; Lanczos (finite-difference Hessian-vector products, a few hundred) for the data-informed error directions; the prior's own scale for the rest.
@@ -166,10 +173,20 @@ Its VI is running (mean-field at about halfway).
 - HERRS50 ends with native juvenile leaving at the prior's peak (.148).
 
 What still has to be shown before locking it:
-1. **HERRS50REL (running):** scale .5 started from the high-movement side. If it also settles near .15, inside the prior, and scores at least as well as HERRS50, scale .5 has one basin in the movement direction that matters. If it stays high, there are two basins, and the posterior work (§4) must handle both.
-2. **Vital-rate magnitude at .5 (done):** 11–21% of across-cell spread, against 35–63% at scale 1 with leaving pinned (§2b). Moderate, as intended.
-3. **Adult kernels:** every error-field fit shrinks the native adult kernel (31–33 km vs 59) and changes introduced adult kernels. Not yet understood (unknown). Read against the adult leaving prior (peak .06).
-4. **The bridge-era Plains:** with the field, 1966–93 Plains sinks rise and early Plains become a source in HERR05. That changes a headline claim, and withheld BBS cannot arbitrate it (§1a). The movement records, early CBC and specimens, which improved with the field, are the relevant evidence. Their per-region split is the next diagnostic.
+1. **HERRS50REL (done, rows 1134–1136):** scale .5 from the high-movement side settled at native juvenile leaving .188, inside the prior. So the movement collapse is avoided at scale .5 from both sides.
+   - It kept a correction twice HERRS50's, which is HERRPIN05's size in scale-1 units.
+   - In-sample it is 555 worse: data −1,227 (BBS −1,183, CBC −26, BBL −7, specimens −5, natal juv −4; natal adult +4), prior +1,778.
+   - Withheld it is 305 better (SE 64), unseen routes 185 better.
+   - So the data, in and out of sample, want more correction than the scale-.5 prior allows. That reopens the scale question on evidence: the larger correction transfers. Your magnitude concern (vital rates 35–63% at scale 1) still stands against it.
+   - Possible readings: the habitat field's errors really are that large; or the field also absorbs other spatially smooth misfit at about 135 km.
+2. **Knife edges first (§4.6):** no form of the error field can be fitted reliably, or sampled, until the edge sensitivity is handled. Candidate fixes (structural, your decision; each must keep the barrier):
+   - escape under demographic stochasticity (expected density over chance mate-finding, so the escape probability is smooth);
+   - randomized smoothing of the objective;
+   - an error field kept off range-edge cells, or on a coarser basis;
+   - sampling with tempered SMC without gradients.
+3. **Vital-rate magnitude at .5 (done):** 11–21% of across-cell spread, against 35–63% at scale 1 with leaving pinned (§2b). Moderate, as intended.
+4. **Adult kernels:** every error-field fit shrinks the native adult kernel (31–33 km vs 59) and changes introduced adult kernels. Not yet understood (unknown). Read against the adult leaving prior (peak .06).
+5. **The bridge-era Plains:** with the field, 1966–93 Plains sinks rise and early Plains become a source in HERR05. That changes a headline claim, and withheld BBS cannot arbitrate it (§1a). The movement records, early CBC and specimens, which improved with the field, are the relevant evidence. Their per-region split is the next diagnostic.
 
 **Decisions only you can make** (data neutral or near-neutral):
 - 2-yr vs 3-yr onset; ceiling .22 vs .25;

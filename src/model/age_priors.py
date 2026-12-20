@@ -20,6 +20,9 @@ import numpyro.distributions as dist
 import os as _os_sk
 NO_BLATE = _os_sk.environ.get('HOUFIN_NO_BLATE', '0') == '1'   # patch_noblate (12-09, B16): drop the epizootic late-arrival term
 _SMOOTH_KINKS = _os_sk.environ.get('HOUFIN_SMOOTH_KINKS') == '1'   # 11-23 patch_smooth.py
+_ALLEE_K_LEARN = _os_sk.environ.get('HOUFIN_ALLEE_K_LEARN') == '1'   # 12-20 learnable Allee aggregation k (default off)
+_ALLEE_K_LOC = float(_os_sk.environ.get('HOUFIN_ALLEE_K_LOC', '2.0'))
+_ALLEE_K_SD = float(_os_sk.environ.get('HOUFIN_ALLEE_K_SD', '0.3'))
 _BRAKE_TAU = float(_os_sk.environ.get('HOUFIN_BRAKE_TAU', '.01'))
 REC_PRIOR = _os_sk.environ.get('HOUFIN_REC_PRIOR', '0') == '1'   # 12-04 patch_recprior (default off)
 REC_PRIOR_K = [float(v) for v in _os_sk.environ.get('HOUFIN_REC_PRIOR_K', '10,20').split(',')]
@@ -1930,6 +1933,15 @@ def sample_priors(prior_scale=1.0, M_features=None, time=None,
         "n50_raw", dist.Normal(float(_ALLEE_PRIOR["n50_raw_loc"]),
                                float(_ALLEE_PRIOR["n50_raw_scale"]) * prior_scale))
     n50 = jnn.softplus(n50_raw)
+    # 12-20 (user: allow more Allee clustering, prior centred lower; default OFF -> fixed allee_prior.aggregation_k):
+    # learn the mate-finding aggregation shape k (register B9; k = 3 unsourced) as log k ~ Normal(log loc, sd).
+    # Smaller k = more clumped birds = broader, shallower mate-finding transition (age_forward.allee_mated_fraction).
+    if _ALLEE_K_LEARN:
+        _lk = numpyro.sample("allee_log_k", dist.Normal(math.log(_ALLEE_K_LOC), _ALLEE_K_SD * prior_scale))
+        _kk = jnp.exp(_lk)
+        _af_allee.ALLEE_AGG_K = _kk          # read by every allee_mated_fraction call in this trace
+        globals()['ALLEE_AGG_K'] = _kk       # and by callers that read age_priors.ALLEE_AGG_K (laplace_fit establishment cost)
+        numpyro.deterministic("allee_k", _kk)
 
     # Derive the searching efficiency on the RAW count scale
     # gamma_raw = ln(2) / N50

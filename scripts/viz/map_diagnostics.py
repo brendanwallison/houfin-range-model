@@ -63,6 +63,10 @@ returns None and says why when the raster is absent, and ``metrics.json`` carrie
 ``barrier_crossing: null``. A missing optional input must never cost a whole
 diagnostics run.
 
+``18_process_noise.png`` (population_model.process_noise only, E070) maps the mean
+yearly abundance nudge eps per era: where and when the deterministic dynamics needed
+help. Source/sink and lambda figures never include eps -- they show the skeleton.
+
 ``10_age_structure.png`` compares theoretical equilibrium age structure
 (local rho implied by the fitted vital rates, assuming the system has
 settled -- no invasion-front/transient history) against REALIZED age
@@ -122,7 +126,12 @@ from numpyro.infer import Predictive
 from src.config_utils import load_age_model_config, load_data_config
 from src.temporal import load_timeline
 from src.model.age_priors import build_model_2d
-from src.model.age_forward import forward_sim_age_structured
+from src.model.age_forward import forward_sim_age_structured, juvenile_band_weights
+from src.model.age_priors import (OCCUPANCY, OCC_BIRDS_PER_COUNT, ALLEE_RELATIVE, CROWDING_KAPPA, SETTLE_BLOCK, SETTLE_DISPERSERS,
+                                  VEIT_DEPARTURE, VEIT_REPRO, YEARLING,
+                                  SETTLE_WEIGHT,
+                                  counts_to_relative,
+                                  SUBCELL)
 from src.model.checkpoints import auto_delta_params_to_latents, load_map_params
 from src.model.data_loading import load_data
 from src.model.runtime_diagnostics import memory_snapshot, require_gpu
@@ -216,6 +225,17 @@ def _run_dir(cfg, profile, precision):
 def reconstruct_map(data, params):
     """Evaluate deterministic model fields at a verified AutoDelta MAP point."""
     latents = auto_delta_params_to_latents(params)
+    # 2026-11-10 (readout audit): Predictive SUBSTITUTES posterior samples, deterministic sites included. A spliced
+    # checkpoint can carry sites that the current config fixes as deterministics (e.g. the reference map's sampled
+    # obs_fledgling_weight, .137, over the fixed rho_fl = 0 of D7), which silently changed every expected count here.
+    # Drop any latent that is a deterministic site of the current model.
+    from numpyro import handlers as _h
+    _tr0 = _h.trace(_h.seed(_h.condition(build_model_2d, data=latents), 0)).get_trace(data=data, prior_scale=1.0)
+    _det = sorted(k for k in latents if k in _tr0 and _tr0[k]["type"] == "deterministic")
+    del _tr0
+    if _det:
+        print(f"[map-viz] dropped latents that are deterministic sites of this model: {_det}")
+    latents = {k: v for k, v in latents.items() if k not in _det}
     posterior = {name: jnp.expand_dims(value, 0) for name, value in latents.items()}
     needed = ["simulated_density", "Sa_flat", "Sj_flat", "Fmax_flat", "K_flat",
               "Q_flat", "expected_obs", "allee_gamma", "n50_raw", "w_env", "rho",
@@ -226,10 +246,34 @@ def reconstruct_map(data, params):
               # counterfactual (figures 15/16): the t=0 native seed, the 1940 pulse
               # to zero out, and the pre-disease capacity.
               "initpop_seeded", "inv_pop_relative", "K_base_flat",
+              # 2026-11-10: the counterfactual must start from the SPUN 1902 state with its age split, and keep the
+              # (pinned, hence deterministic) native departure share
+              "initpop_spun", "initpop_spun_adult_share", "native_departure_r",
               "disease_k_half_route_counts", "disease_hill_n",
               "disease_severity_map", "disease_mu_sev", "disease_b_late",
               "disease_w_lag", "disease_lag0", "disease_tau", "disease_rec",
-              "disease_tau_rec", "Na_grid", "Nj_grid"]
+              "disease_tau_rec", "disease_delay_rec", "Na_grid", "Nj_grid",
+              # disease_prior.target = survival only: the epizootic's added-mortality amplitude.
+              "disease_mortality_amp",
+              # population_model.occupancy only (E063).
+              "occupancy_grid",
+              # readout.split: the within-cell deviation block's amplitudes (vs w_scale, the level block).
+              "w_scale_within", "w_scale", "w_env_within", "w_env",
+              # st_correction (E067)
+              "st_correction_gw", "st_correction_w",
+              # process_noise (E070) and the per-observation NB concentration (held-out scoring).
+              "process_noise_u", "process_noise_rms_t", "obs_concentration",
+              # observation.route_occupancy (E072): per-observation structural-zero probability.
+              "obs_zero_gate", "route_occupancy_log_m",
+              # observation.observer_effect: the mean before the observer multiplier (integrated held-out
+              # scores, _observer_holdout_scores) and the year effects applied after it.
+              "expected_obs_before_observer", "obs_year_effect",
+              # subcell_strata habitat-specific tilts (per year and land cell).
+              "subcell_beta_k_t", "subcell_sigma_s_t",
+              # population_model.covariate_drift only (E057 P0).
+              "covariate_drift", "covariate_drift_w",
+              # Present only with habitat_centering="occupied"; Predictive drops absent names.
+              "habitat_center_offsets"]
     predictive = Predictive(build_model_2d, posterior_samples=posterior, return_sites=needed)
     result = predictive(jax.random.PRNGKey(104), data=data, prior_scale=1.0)
     result = jax.block_until_ready(result)
@@ -250,9 +294,15 @@ def reconstruct_map(data, params):
     sim["latents"] = dict(latents)
     for name in ("w_env", "k_level", "gamma_a", "gamma_j", "gamma_f", "gamma_k",
                  "gamma_j_diff", "manifold_loadings", "manifold_communality",
-                 "env_corr_survival_adult_juv"):
+                 "env_corr_survival_adult_juv", "habitat_center_offsets"):
         if name in sim:
             sim["latents"][name] = sim[name]
+    # Pinned sites (population_model.pinned_sites) are conditioned, not fitted, so they
+    # are absent from the MAP params; readers get the pinned value.
+    from src.model.age_priors import PINNED
+    for name, value in PINNED.items():
+        sim["latents"].setdefault(name, np.asarray(value))
+        sim.setdefault(name, np.asarray(value))
     return sim
 
 
@@ -361,13 +411,22 @@ def plot_modern_rate_maps(sim, years, rows, cols, shape, out, era):
     fields = [("Adult survival", sim["Sa_flat"], "viridis", None),
               ("Juvenile survival", sim["Sj_flat"], "viridis", None),
               ("Fecundity ceiling", sim["Fmax_flat"], "magma", "juveniles adult⁻¹ yr⁻¹"),
-              ("Carrying capacity", sim["K_flat"], "magma", "relative units")]
+              ("Carrying capacity (log scale)", sim["K_flat"], "magma", "relative units")]
     fig, ax = _map_grid(2, 2, shape, panel_w=5.0, header=0.85, cbar_frac=0.17)
     for axis, (label, field, cmap, unit) in zip(ax.flat, fields):
         avg, span, _ = era_mean(field, years, era)
         grid = _grid(avg[None], rows, cols, shape)[0]
         lo, hi = np.nanpercentile(grid, [2, 98])
-        image = axis.imshow(grid, cmap=cmap, vmin=lo, vmax=hi)
+        norm = None
+        if label.startswith("Carrying capacity"):
+            # LOG colour scale (user, 2026-11-08): K spans ~2 orders of magnitude and a linear scale is set by coastal
+            # California / NW Mexico, so the interior gradient (where the K-vs-demography question lives) was invisible.
+            from matplotlib.colors import LogNorm
+            pos = grid[np.isfinite(grid) & (grid > 0)]
+            lo, hi = (np.nanpercentile(pos, [2, 98]) if pos.size else (1e-3, 1.))
+            norm = LogNorm(vmin=max(lo, 1e-6), vmax=max(hi, lo * 10))
+        image = (axis.imshow(grid, cmap=cmap, norm=norm) if norm is not None
+                 else axis.imshow(grid, cmap=cmap, vmin=lo, vmax=hi))
         axis.set_title(label); axis.axis("off")
         fig.colorbar(image, ax=axis, fraction=.046, label=unit)
     fig.suptitle(f"House Finch Vital Rates ({span[0]}–{span[1]} mean)")
@@ -375,9 +434,20 @@ def plot_modern_rate_maps(sim, years, rows, cols, shape, out, era):
     fig.savefig(out, dpi=180, bbox_inches="tight"); plt.close(fig)
 
 
-def plot_fit_diagnostics(sim, data, years, out):
+def plot_fit_diagnostics(sim, data, years, out, cfg=None, run_dir=None):
     observed = np.asarray(data["observed_results"])
     predicted = np.asarray(sim["expected_obs"])
+    # The annual-mean panel plots the model's MEAN count (as 04b) when the model has an observer x route effect: the raw
+    # expected_obs is the median-route expectation, and rows on routes with no fitted effect (new routes / observers, e.g.
+    # the post-2020 hold-out) sit at the median route (~half the mean route), so its annual mean falsely "collapsed"
+    # after 2020 (user, 2026-11-08). The calibration panel stays row-level (conditional on the fitted route effects).
+    mean_count, _sigma = (None, None)
+    if cfg is not None:
+        try:
+            from process_diagnostics import model_mean_count
+            mean_count, _sigma = model_mean_count(sim, data, cfg, run_dir)
+        except Exception as e:  # never block the suite
+            print(f"[map-viz] fig 04 model mean count unavailable ({e}); plotting the median-route mean")
     t = np.asarray(data["obs_time_indices"])
     fig, ax = plt.subplots(1, 2, figsize=(11, 4.8))
     lo, lp = np.log1p(observed), np.log1p(predicted)
@@ -423,7 +493,14 @@ def plot_fit_diagnostics(sim, data, years, out):
     obs_mean = np.array([observed[t == i].mean() if np.any(t == i) else np.nan for i in range(len(years))])
     pred_mean = np.array([predicted[t == i].mean() if np.any(t == i) else np.nan for i in range(len(years))])
     ax[1].plot(years, obs_mean, label="Observed", color="#252525", lw=1.8)
-    ax[1].plot(years, pred_mean, label="Fitted mean", color="#d95f0e", lw=1.8)
+    if mean_count is not None:
+        mc = np.where(np.isfinite(observed), mean_count, np.nan)
+        mc_mean = np.array([np.nanmean(mc[t == i]) if np.any((t == i) & np.isfinite(mc)) else np.nan for i in range(len(years))])
+        ax[1].plot(years, mc_mean, label="Fitted mean (model mean count)", color="#d95f0e", lw=1.8)
+        ax[1].plot(years, pred_mean, label="Typical route (route effect 0 if unfitted)", color="#d95f0e", lw=1.0,
+                   ls=":", alpha=.7)
+    else:
+        ax[1].plot(years, pred_mean, label="Fitted mean", color="#d95f0e", lw=1.8)
     ax[1].set(xlabel="Year", ylabel="Mean BBS count", title="Observed versus fitted annual mean")
     ax[1].legend(); ax[1].grid(alpha=.25)
     add_timeline_markers(ax[1])
@@ -792,7 +869,11 @@ def _write_source_sink_fields(npz_path, lam_realized, lam_fundamental, K_modern,
             print(f"[map-viz] ref raster {src.height}x{src.width} != field "
                   f"{lam_realized.shape}; skipped GeoTIFF")
             return
-    with rasterio.open(npz_path.with_suffix(".tif"), "w", driver="GTiff",
+    # Written to a geotiff/ subfolder, NOT beside the PNGs: a .tif in the figure folder crashes Windows Photos when
+    # any image in that folder is opened (user, 2026-11-08).
+    tif_path = npz_path.parent / "geotiff" / npz_path.with_suffix(".tif").name
+    tif_path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(tif_path, "w", driver="GTiff",
                        height=lam_realized.shape[0], width=lam_realized.shape[1],
                        count=len(bands), dtype="float32", crs=crs, transform=transform,
                        nodata=np.float32(np.nan), compress="deflate") as dst:
@@ -937,10 +1018,12 @@ def plot_realized_source_sink(sim, lam_fundamental, years, rows, cols, shape, ou
 
     lo, hi = np.nanpercentile(modern_g, [2, 98]); lo, hi = min(lo, 1.0), max(hi, 1.0)
     im = ax[1].imshow(modern_g, cmap="RdYlBu_r", vmin=lo, vmax=hi)
-    ax[1].contour(modern_g, [1.0], colors="black", linewidths=1.0)
-    # NOT thresholded at 1 -- see the docstring. c pins this at 1 wherever the Allee
-    # factor saturates, so the informative content is the shortfall below 1.
-    ax[1].set_title("λ at carrying capacity (N = K)\nshortfall below 1 = Allee cost")
+    # Outline = the FOLD boundary of panel (a) (viable vs not), NOT a lambda = 1 contour:
+    # c pins lambda(N=K) at 1 wherever the Allee factor saturates, so a contour at 1 traced
+    # only where the Allee cost at K falls below float precision (user 2026-11-09).
+    ax[1].contour(np.nan_to_num(viable_g, nan=0.0), [0.5], colors="black", linewidths=1.0)
+    ax[1].set_title("λ at carrying capacity (N = K)\nshortfall below 1 = Allee cost; "
+                    "outline = viability (fold) boundary", fontsize=9)
     fig.colorbar(im, ax=ax[1], fraction=.046, label="λ(N=K)")
 
     gap = fund_g - modern_g
@@ -956,7 +1039,7 @@ def plot_realized_source_sink(sim, lam_fundamental, years, rows, cols, shape, ou
     # the GeoTIFF written beside it -- the .tif was previously unlabelled anywhere.
     fig.supxlabel(
         "Fundamental λ (no density-dependence, no Allee) is figure 01a. Panels (b) and (c) "
-        "are bands 1–2 of 07_source_sink_fields.tif; the classification in (a) lives only in "
+        "are bands 1–2 of geotiff/07_source_sink_fields.tif; the classification in (a) lives only in "
         "the .npz (source_mask). See 07_source_sink_fields.md.",
         fontsize=7.5, color="0.35")
     _snap_map_height(fig)
@@ -1067,6 +1150,228 @@ def _k_trend_metrics(data, sim):
             "safety_valve_tripped": bool(z > 3.0 or np.abs(mult - 1.0).max() > 0.15)}
 
 
+def _st_correction_metrics(data, sim):
+    """E067 shared habitat correction: land RMS and range of h by year, and |w| against its prior scale."""
+    if "st_correction_gw" not in sim or "st_S" not in data:
+        return None
+    from src.model.age_priors import _ST
+    h = np.asarray(data["st_S"], dtype=np.float64) @ np.asarray(sim["st_correction_gw"], dtype=np.float64).T  # (N, T)
+    years = np.asarray(data["years"])
+    pick = {y: int(np.argmin(np.abs(years - y))) for y in (1902, 1940, 1966, 1980, 1996, 2010, 2023)}
+    return {"max_abs_w_over_scale": float(np.abs(np.asarray(sim["st_correction_w"])).max() / float(_ST.get("scale", 0.1))),
+            "land_rms_h": {y: float(np.sqrt(np.mean(h[:, i] ** 2))) for y, i in pick.items()},
+            "h_p05_p95": {y: [float(np.percentile(h[:, i], 5)), float(np.percentile(h[:, i], 95))] for y, i in pick.items()}}
+
+
+def _process_noise_eps(data, sim):
+    """(time, N_land) eps of population_model.process_noise at this point, or None."""
+    if "process_noise_u" not in sim or "pn_S" not in data:
+        return None
+    from src.model.age_priors import _PN
+    u = np.asarray(sim["process_noise_u"], dtype=np.float64) * np.asarray(data["pn_active"], dtype=np.float64)[:, None]
+    if "pn_P" in data:
+        u = np.asarray(data["pn_P"], dtype=np.float64) @ u
+    return float(_PN.get("sigma", 0.05)) * u @ np.asarray(data["pn_S"], dtype=np.float64).T
+
+
+_PN_ERAS = ((1902, 1939), (1940, 1965), (1966, 1992), (1993, 2018))
+
+
+def plot_process_noise(data, sim, years, rows, cols, shape, out):
+    """E070: where and when the deterministic skeleton needed nudging (mean eps per era), and the gate numbers.
+
+    eps > 0: the skeleton under-predicts abundance there and then. Mean eps per era shows systematic structure;
+    noise that is genuinely random averages out. Returns metrics (None without process noise).
+    """
+    eps = _process_noise_eps(data, sim)
+    if eps is None:
+        return None
+    u = np.asarray(sim["process_noise_u"])[np.asarray(data["pn_active"]) > 0]
+    years = np.asarray(years)
+    eras = [(a, b) for a, b in _PN_ERAS if ((years >= a) & (years <= b)).any()]
+    fig, ax = _map_grid(2, 2, shape, panel_w=5.0, header=0.85, cbar_frac=0.17)
+    era_means = {}
+    lim = max(float(np.percentile(np.abs([eps[(years >= a) & (years <= b)].mean(0) for a, b in eras]), 98)), 1e-6)
+    for axis in ax.flat[len(eras):]:
+        axis.axis("off")
+    for axis, (a, b) in zip(ax.flat, eras):
+        sel = (years >= a) & (years <= b)
+        m = eps[sel].mean(0)
+        era_means[f"{a}-{b}"] = {"land_mean": float(m.mean()), "land_rms": float(np.sqrt(np.mean(m ** 2))),
+                                  "cum_rms": float(np.sqrt(np.mean(eps[sel].sum(0) ** 2)))}
+        image = axis.imshow(_grid(m[None], rows, cols, shape)[0], cmap="RdBu_r", vmin=-lim, vmax=lim)
+        axis.set_title(f"{a}–{b}"); axis.axis("off")
+        fig.colorbar(image, ax=axis, fraction=.046, label="mean ε (log abundance / yr)")
+    fig.suptitle("Process noise: mean yearly nudge to abundance (ε > 0: the dynamics under-predict)")
+    _snap_map_height(fig)
+    fig.savefig(out, dpi=180, bbox_inches="tight"); plt.close(fig)
+    rms_t = np.sqrt(np.mean(eps ** 2, axis=1))
+    return {"rms_u_raw": float(np.sqrt(np.mean(u ** 2))) if u.size else 0.0,   # G4: realised / pinned sigma
+            "max_abs_u_raw": float(np.abs(u).max()) if u.size else 0.0,
+            "max_land_rms_eps": float(rms_t.max()),
+            "eras": era_means}
+
+
+def _observer_holdout_scores(data, sim, y, phi, gate, temporal, spatial, nodes=24):
+    """Held-out scores that integrate the observer x route effect instead of plugging it in.
+
+    The plug-in score (``mean_lpd``) uses the fitted eps; an observer-route with no FITTED observation has
+    eps ~ 0 there (prior mean), i.e. the median observer-route under an NB that ignores the sigma_u spread.
+    ``conditional``: eps integrated over N(0, 1) (Gauss-Hermite) for observer-routes unseen in the fitted
+    set, plug-in for seen ones -- the predictive a forecaster with the fitted observers would use.
+    ``marginal``: eps integrated for EVERY held-out observation -- no observer knowledge, the comparable
+    score for arms fitted without the effect. The effect multiplies the mean before the occupancy gate.
+    """
+    from scipy.special import gammaln, logsumexp
+    from src.model.age_priors import observer_effect_spec, route_occupancy_parts
+    spec = observer_effect_spec()
+    sigma = float(np.asarray(sim["latents"].get("observer_route_sigma", spec["sigma_u"])))
+    idx = np.asarray(data["obs_obsroute_idx"])
+    mu_all = np.asarray(sim["expected_obs"], dtype=np.float64)
+    log_off = np.log(np.maximum(mu_all, 1e-300)) - np.log(np.maximum(
+        np.asarray(sim["expected_obs_before_observer"], dtype=np.float64), 1e-300))
+    if "obs_year_effect" in sim:
+        log_off = log_off - np.asarray(sim["obs_year_effect"])[np.asarray(data["obs_time_indices"])]
+    eta = float(np.asarray(sim["latents"].get("observer_first_year_eta", 0.0)))
+    eps_part = log_off - eta * np.where(idx >= 0, np.asarray(data["obs_first_year"]), 0)   # sigma * eps_g
+    fitted = ~np.asarray(data["obs_holdout"]).astype(bool)
+    seen = np.zeros(int(idx.max()) + 1, bool)
+    seen[idx[fitted & (idx >= 0)]] = True
+    t, w = np.polynomial.hermite.hermgauss(nodes)
+    x, logw = np.sqrt(2.0) * t, np.log(w / np.sqrt(np.pi))
+    m_occ = (float(np.exp(np.asarray(sim["route_occupancy_log_m"]))) if "route_occupancy_log_m" in sim else None)
+
+    def nb(yy, mu, ph, g):
+        mu_nb = mu / np.maximum(1.0 - g, 1e-300) if g is not None else mu
+        lp = (gammaln(yy + ph) - gammaln(ph) - gammaln(yy + 1.0)
+              + ph * np.log(ph / (ph + mu_nb)) + yy * np.log(mu_nb / (ph + mu_nb)))
+        if g is not None:
+            lp = np.where(yy == 0, np.logaddexp(np.log(np.maximum(g, 1e-300)), np.log1p(-g) + lp),
+                          np.log1p(-g) + lp)
+        return lp
+
+    def integrated(m):
+        mu0 = mu_all[m] * np.exp(-eps_part[m])                 # effect removed, first-year kept
+        ph = np.broadcast_to(phi, mu_all.shape)[m]
+        lps = []
+        for xk in x:
+            mu_k = np.maximum(mu0 * np.exp(sigma * xk), 1e-12)
+            g_k = None if m_occ is None else np.asarray(route_occupancy_parts(mu_k, m_occ)[0])
+            lps.append(nb(y[m], mu_k, ph, g_k))
+        return logsumexp(np.stack(lps) + logw[:, None], axis=0)
+
+    real = idx >= 0
+    out = {"sigma_u": sigma, "eta": eta}
+    for name, hm in (("temporal", temporal), ("spatial", spatial)):
+        if not hm.any():
+            out[name] = None
+            continue
+        plug = nb(y[hm], mu_all[hm], np.broadcast_to(phi, mu_all.shape)[hm],
+                  None if gate is None else np.asarray(gate)[hm])
+        marg = np.where(real[hm], integrated(hm), plug)
+        unseen = real[hm] & ~seen[np.maximum(idx[hm], 0)]
+        cond = np.where(unseen, marg, plug)
+        out[name] = {"n": int(hm.sum()), "unseen_obsroute_share": float(unseen.mean()),
+                     "conditional_mean_lpd": float(cond.mean()), "marginal_mean_lpd": float(marg.mean())}
+    return out
+
+
+def _holdout_metrics(data, sim):
+    """E070 model comparison: NB2 log predictive density per observation on the held-out sets vs the fitted set.
+
+    Temporal = observation_mask.holdout_years; spatial = holdout blocks outside those years. Mean log density per
+    observation (higher is better) plus log1p RMSE; compare arms fitted with the SAME mask only.
+    """
+    if "obs_holdout" not in data or "obs_concentration" not in sim:
+        return None
+    from scipy.special import gammaln
+    from src.model.data_loading import _observation_mask_spec, holdout_observation_mask
+    spec = _observation_mask_spec() or {}
+    y = np.asarray(data["observed_results"], dtype=np.float64)
+    mu = np.maximum(np.asarray(sim["expected_obs"], dtype=np.float64), 1e-12)
+    phi = np.asarray(sim["obs_concentration"], dtype=np.float64)
+    gate = np.asarray(sim["obs_zero_gate"], dtype=np.float64) if "obs_zero_gate" in sim else None
+    # route_occupancy: occupied routes count NB with mean mu / (1 - gate); mu itself stays the expected count
+    mu_nb = mu / np.maximum(1.0 - gate, 1e-300) if gate is not None else mu
+    lp = (gammaln(y + phi) - gammaln(phi) - gammaln(y + 1.0)
+          + phi * np.log(phi / (phi + mu_nb)) + y * np.log(mu_nb / (phi + mu_nb)))
+    if gate is not None:
+        lp = np.where(y == 0, np.logaddexp(np.log(np.maximum(gate, 1e-300)), np.log1p(-gate) + lp),
+                      np.log1p(-gate) + lp)
+    meta = {k: np.asarray(data[k]) for k in ("years", "obs_time_indices", "obs_rows", "obs_cols")}
+    temporal = (holdout_observation_mask(meta, {"holdout_years": spec.get("holdout_years")})
+                if spec.get("holdout_years") else np.zeros(y.shape, bool))
+    # The fit's stored mask (temporal | spatial) is authoritative; recomputing the block draw here would need the
+    # grid cell size (pinned blocks) that this minimal meta does not carry.
+    spatial = (np.asarray(data["obs_holdout"]).astype(bool) & ~temporal
+               if spec.get("holdout_blocks") else np.zeros(y.shape, bool))
+    fitted = ~np.asarray(data["obs_holdout"]).astype(bool)
+
+    def score(m):
+        if not m.any():
+            return None
+        return {"n": int(m.sum()), "mean_lpd": float(lp[m].mean()),
+                "log1p_rmse": float(np.sqrt(np.mean((np.log1p(y[m]) - np.log1p(mu[m])) ** 2)))}
+    out = {"temporal": score(temporal), "spatial": score(spatial), "fitted": score(fitted)}
+    if "expected_obs_before_observer" in sim:
+        out["observer_effect"] = _observer_holdout_scores(data, sim, y, phi, gate, temporal, spatial)
+    if "route_occupancy_log_m" in sim:
+        out["route_occupancy_m"] = float(np.exp(np.asarray(sim["route_occupancy_log_m"])))
+        out["mean_zero_gate"] = float(gate.mean())
+    return out
+
+
+def _split_readout_metrics(data, sim):
+    """readout.split diagnostics, or None when the readout is single-amplitude."""
+    if "w_env_within" not in sim or "Z_ref" not in data:
+        return None
+    Z = np.asarray(data["Z_gathered"], dtype=np.float64)
+    dz = Z - np.asarray(data["Z_ref"], dtype=np.float64)[None]
+    bw = np.asarray(sim["w_env_within"], dtype=np.float64)              # (M, 4)
+    land_mean = (dz.mean(axis=1)) @ bw                                  # (time, 4): land-mean deviation term
+    years = np.asarray(data["years"])
+    names = ["adult_survival", "fecundity", "capacity", "juvenile_survival"]
+    out = {"w_scale_level": [float(x) for x in np.asarray(sim["w_scale"])],
+           "w_scale_within": [float(x) for x in np.asarray(sim["w_scale_within"])]}
+    out["within_over_level"] = [w / max(l, 1e-12) for w, l in zip(out["w_scale_within"], out["w_scale_level"])]
+    for i, n in enumerate(names):
+        sel = {y: float(land_mean[np.argmin(np.abs(years - y)), i]) for y in (1940, 1966, 1980, 1996, 2010, 2023)}
+        out[f"land_mean_deviation_{n}"] = sel
+    return out
+
+
+def _covariate_drift_metrics(data, sim):
+    """Per-field link-scale drift (population_model.covariate_drift), or None when off.
+
+    Like the K trend, the prior-scale multiple reads itself: a drift far outside its weak prior is
+    absorbing dynamics (or something else unmodelled), not a finding about proxies. P2 (form covariate)
+    reports per covariate x field: the change over the observed window per sd of the covariate.
+    """
+    if "covariate_drift" not in sim:
+        return None
+    from src.model.age_priors import DRIFT_FIELDS, _DRIFT, _DRIFT_ON_FIELDS
+    d = np.asarray(sim["covariate_drift"])                     # (time, 4) or (time, C, 4)
+    w = np.asarray(sim["covariate_drift_w"])
+    if _DRIFT.get("prior", "normal") == "cauchy":
+        scale = float(_DRIFT.get("cauchy_scale", 0.02))
+    else:
+        scale = float(_DRIFT.get("budget", 0.2)) / np.sqrt(w.shape[-1])
+    years = np.asarray(data["years"])
+    obs = years >= int(_DRIFT.get("window_start", 1966))
+    out = {"fields": list(_DRIFT_ON_FIELDS), "max_prior_scale_multiple": float(np.abs(w).max() / scale)}
+    if d.ndim == 2:
+        for i, f in enumerate(DRIFT_FIELDS):
+            if f in _DRIFT_ON_FIELDS:
+                out[f] = {"start": float(d[obs][0, i]), "end": float(d[obs][-1, i]),
+                          "range": float(np.ptp(d[obs][:, i]))}
+        return out
+    names = _DRIFT.get("covariates", [_DRIFT.get("covariate", "builtup")])
+    for c, name in enumerate(names):
+        out[name] = {f: float(d[obs][-1, c, i] - d[obs][0, c, i])
+                     for i, f in enumerate(DRIFT_FIELDS) if f in _DRIFT_ON_FIELDS}
+    return out
+
+
 def plot_disease_diagnostics(data, sim, years, rows, cols, shape, out, era):
     """Is the disease term describing an epizootic, or absorbing spatial misfit?
 
@@ -1105,9 +1410,13 @@ def plot_disease_diagnostics(data, sim, years, rows, cols, shape, out, era):
     _era_i0, _era_i1, _ = era_span(era, years)
     # Reproduce the model's fraction over the whole epizootic window on the host.
     t_abs = np.arange(dis_t0, len(years))[:, None]
-    gate = 1.0 / (1.0 + np.exp(-(t_abs - onset_t[None, :]) / tau))
+    # The model's OWN onset gate and recovery form (compact onset / delayed recovery when configured), not a copy.
+    from src.model.age_fields import DISEASE_ONSET_SPEC, DISEASE_RECOVERY_SPEC
+    from src.model.disease_onset import onset_gate, recovery_fraction
+    delay_rec = float(np.asarray(sim["disease_delay_rec"])) if "disease_delay_rec" in sim else None
+    gate = np.asarray(onset_gate(t_abs - onset_t[None, :], tau, DISEASE_ONSET_SPEC))
     age = np.maximum(t_abs - onset_t[None, :], 0.0)
-    frac = sev[None, :] * gate * (1.0 - rec * (-np.expm1(-age / tau_rec)))
+    frac = sev[None, :] * gate * (1.0 - np.asarray(recovery_fraction(age, rec, tau_rec, DISEASE_RECOVERY_SPEC, delay_rec)))
 
     fig, ax = plt.subplots(1, 3, figsize=(17, 4.8))
 
@@ -1129,7 +1438,7 @@ def plot_disease_diagnostics(data, sim, years, rows, cols, shape, out, era):
     ax[1].plot(bins[:-1], prof, color="#cc4c02", lw=2)
     ax[1].axvline(0, color="black", lw=.8)
     ax[1].axhline(0, color="0.7", lw=.8)
-    ax[1].set(title=f"Onset profile (lag0={lag0:+.1f} yr, tau={tau:.2f} yr)",
+    ax[1].set(title=f"Onset profile (lag0={lag0:+.1f} yr; gate {DISEASE_ONSET_SPEC['form']})",
               xlabel="Years since modeled arrival", ylabel="Mean fraction of K removed")
 
     # Early vs late thirds of the arrival distribution: recovery should show up as
@@ -1142,7 +1451,7 @@ def plot_disease_diagnostics(data, sim, years, rows, cols, shape, out, era):
     for label, mask, color in groups:
         if mask.any():
             ax[2].plot(cal, frac[:, mask].mean(axis=1), color=color, lw=2, label=label)
-    ax[2].set(title=f"Recovery (rec={rec:.0%} of the hit, tau_rec={tau_rec:.0f} yr)",
+    ax[2].set(title=(f"Recovery (rec={rec:.0%} of the hit, delay={delay_rec:.0f} yr, delayed form)" if delay_rec is not None else f"Recovery (rec={rec:.0%} of the hit, tau_rec={tau_rec:.0f} yr)"),
               xlabel="Year", ylabel="Mean fraction of K removed")
     ax[2].legend(fontsize=8)
 
@@ -1725,8 +2034,12 @@ def simulate_no_invasion_counterfactual(sim, data, drop_disease=True):
     invasion. The counterfactual's westward-spread dynamics are therefore an
     extrapolation of parameters fitted elsewhere, not a validated prediction.
     """
-    K_cf = sim["K_base_flat"] if drop_disease else sim["K_flat"]
+    # 2026-11-10: under disease_prior.target = survival K carries NO disease (K_flat = K_base + the additive floor); the
+    # epizootic is the mortality amplitude, dropped below. K_base_flat would also drop the floor.
+    _surv = "disease_mortality_amp" in sim
+    K_cf = sim["K_flat"] if (_surv or not drop_disease) else sim["K_base_flat"]
     latents = sim["latents"]
+    _nu = sim["native_departure_r"] if "native_departure_r" in sim else latents.get("native_departure_r")
     # c does NOT depend on K (c = Fmax*Sa*Sj/(1-Sa) - 1), so it is identical in both
     # worlds even when K_base is substituted; recompute rather than plumb it through.
     c_flat, _, _, _ = realized_equilibrium(
@@ -1739,17 +2052,58 @@ def simulate_no_invasion_counterfactual(sim, data, drop_disease=True):
         data["land_rows"], data["land_cols"], data["land_mask"],
         data["adult_fft_kernel"], data["juvenile_fft_kernel_stack"],
         data["adult_edge_correction"], data["juvenile_edge_correction_stack"],
-        jnp.asarray(sim["initpop_seeded"]),
+        # 2026-11-10: the 1902 start is the spun-up state (spinup.enabled), not the pre-spin seed
+        jnp.asarray(sim["initpop_spun"] if "initpop_spun" in sim else sim["initpop_seeded"]),
         # Absent when dispersal_random_enabled is false (the model then uses zeros).
         jnp.asarray(latents.get("dispersal_random", np.zeros(int(data["time"])))),
         inv_pop_zero,
-        int(data["time"]), data["inv_locations"], data["inv_timestep"],
+        # invasion_pulse_prior.form = single releases at only the first rows of inv_locations
+        int(data["time"]), data["inv_locations"][:inv_pop_zero.shape[0]], data["inv_timestep"],
         float(np.asarray(latents["dispersal_logit_intercept"])),
         float(np.asarray(latents["dispersal_logit_slope"])),
         jnp.asarray(sim["allee_gamma"]),
         target_fraction=data["dispersal_target_fraction"],
-    )
-    return np.asarray(jax.block_until_ready(density))
+        allee_relative=ALLEE_RELATIVE,
+        settle_block=SETTLE_BLOCK,
+        settle_weight=SETTLE_WEIGHT,
+        settle_dispersers_only=SETTLE_DISPERSERS,
+        veit_departure=VEIT_DEPARTURE,
+        yearling_breeding=YEARLING and not VEIT_REPRO, veit_reproduction=VEIT_REPRO,
+        settle_tau=float(np.asarray(latents.get("settlement_tau", 0.0))),
+        strata_u=data["strata_u"] if SUBCELL else None,
+        strata_a=data["strata_a"] if SUBCELL else None,
+        subcell_beta_k=(jnp.asarray(sim["subcell_beta_k_t"])
+                        if "subcell_beta_k_t" in sim else
+                        float(np.asarray(latents.get("subcell_beta_k", 0.0)))),
+        subcell_delta_f=float(np.asarray(latents.get("subcell_delta_f", 0.0))),
+        subcell_sigma_s=(jnp.asarray(sim["subcell_sigma_s_t"]) if "subcell_sigma_s_t" in sim else None),
+        # Absent unless dispersal_departure.form = age (then the shared curve applies).
+        dispersal_adult_offset=float(np.asarray(latents.get("dispersal_logit_adult_offset", 0.0))),
+        # Absent unless dispersal_departure.crowding_arm (then None = no crowding arm).
+        crowding_beta=(float(np.asarray(latents["dispersal_crowding_beta"]))
+                       if "dispersal_crowding_beta" in latents else None),
+        crowding_kappa=CROWDING_KAPPA,
+        # population_model.native_departure (E077): the same native-range departure scaling as the fit.
+        departure_scale=(None if _nu is None else
+                         1.0 - float(np.asarray(_nu)) * (
+                             np.asarray(data["initpop_latent"])[np.asarray(data["land_rows"]), np.asarray(data["land_cols"])]
+                             / max(float(np.max(np.asarray(data["initpop_latent"])[np.asarray(data["land_rows"]),
+                                                                                   np.asarray(data["land_cols"])])), 1e-12))),
+        # dispersal_kernel.band_weights: the fitted radial-band reweighting
+        juvenile_kernel_weights=(juvenile_band_weights(data["juvenile_fft_kernel_stack"],
+                                                       jnp.asarray(latents["dispersal_band_logw"]))
+                                 if "dispersal_band_logw" in latents else None),
+        # disease_prior.target = survival: the epizootic is mortality, not a K cut, so the
+        # "keep disease" world needs it back (dropping it = no amplitude).
+        **({} if drop_disease or "disease_mortality_amp" not in sim else dict(
+            disease_m_amp=jnp.asarray(sim["disease_mortality_amp"]),
+            disease_k_half=float(counts_to_relative(np.asarray(sim["disease_k_half_route_counts"]))),
+            disease_hill_n=float(np.asarray(sim["disease_hill_n"])))),
+        occupancy_b=(float(data['pop_scalar']) * OCC_BIRDS_PER_COUNT) if OCCUPANCY else None,
+        init_adult_share=(jnp.asarray(sim["initpop_spun_adult_share"]) if "initpop_spun_adult_share" in sim else None),
+    )[:3]
+    # 2026-11-10 (audit A3-1): BREEDERS, the BBS-scale quantity (expected count = pop_scalar x Na[t]); was the total
+    return np.asarray(jax.block_until_ready(Na))
 
 
 def plot_counterfactual_attribution(sim, cf_release_only, cf_no_disease, viab_cf,
@@ -1789,8 +2143,9 @@ def plot_counterfactual_attribution(sim, cf_release_only, cf_no_disease, viab_cf
     # every step, so ocean cells are exactly 0 and need no NaN. Masking first would
     # make every ocean column an all-NaN slice and have nanmean warn on all of them.
     # NaN is introduced only for display, below.
+    # breeders (Na_grid; BBS scale x pop_scalar) in all three worlds (2026-11-10; was the post-breeding total)
     act, rel, cfa = (np.asarray(x) for x in
-                     (sim["simulated_density"], cf_release_only, cf_no_disease))
+                     (sim["Na_grid"], cf_release_only, cf_no_disease))
     act_m, span, _ = era_mean(act, years, era)
     cf_m, _, _ = era_mean(cfa, years, era)
     rel_m, _, _ = era_mean(rel, years, era)
@@ -1945,7 +2300,7 @@ def _abundance_scale(logscale):
 def create_counterfactual_animation(sim, cf_density, years, land_mask, out, logscale=True):
     """Animated actual vs no-release density, side by side on one shared scale."""
     mask = land_mask.astype(bool)
-    act = np.where(mask[None], np.asarray(sim["simulated_density"]), np.nan)
+    act = np.where(mask[None], np.asarray(sim["Na_grid"]), np.nan)   # breeders, as the counterfactual (2026-11-10)
     cfa = np.where(mask[None], cf_density, np.nan)
     tf, cbar_label, scale_name = _abundance_scale(logscale)
     la, lc = tf(act), tf(cfa)
@@ -1988,7 +2343,8 @@ def create_invasion_animation(sim, data, years, land_mask, out, logscale=False):
     obs_t = np.asarray(data["obs_time_indices"])
     obs_grid[obs_t, obs_rows, obs_cols] = np.asarray(data["observed_results"])
 
-    density = np.where(land_mask.astype(bool)[None], sim["simulated_density"], np.nan)
+    # 2026-11-10 (audit A3-1): the BBS count reads the breeders Na[t], so the side-by-side shows breeders
+    density = np.where(land_mask.astype(bool)[None], sim["Na_grid"], np.nan)
     tf, _, scale_name = _abundance_scale(logscale)
     density, obs_grid = tf(density), tf(obs_grid)
     sim_label = "log(1 + simulated density)" if logscale else "simulated density"
@@ -2032,6 +2388,10 @@ def main():
                              "config's MAP run (e.g. an HMC draw written by "
                              "scripts/diagnostics/export_hmc_draw.py)")
     args = parser.parse_args()
+    # --precision float64 must ENABLE x64: without it JAX silently truncates every array to float32, and a float64
+    # refined point re-simulated in float32 (no FFT floor) picks up round-off phantom immigration -- 67c2's refined
+    # diagnostics reported RMSE .88 against .45 recomputed in float64 (E076).
+    jax.config.update("jax_enable_x64", args.precision == "float64")
     if args.window_years is not None and args.window_years < 1:
         raise ValueError("--window-years must be positive")
 
@@ -2074,7 +2434,7 @@ def main():
         lam, years, rows, cols, dcfg["grid"]["ref_raster"], out / "02_niche_trajectory.png")
     plot_modern_rate_maps(sim, years, rows, cols, shape,
                           out / "03_modern_demographic_rates.png", modern_era)
-    fit_metrics = plot_fit_diagnostics(sim, data, years, out / "04_map_fit_diagnostics.png")
+    fit_metrics = plot_fit_diagnostics(sim, data, years, out / "04_map_fit_diagnostics.png", cfg=cfg, run_dir=run_dir)
     z_names = z_feature_names(np.asarray(sim["latents"]["w_env"]).shape[0])
     response_metrics = plot_response_curves(
         sim, out / "05_demographic_response_curves.png", names=z_names)
@@ -2100,6 +2460,8 @@ def main():
     disease_metrics = plot_disease_diagnostics(
         data, sim, years, rows, cols, shape, out / "09_disease_diagnostics.png",
         modern_era)
+    process_noise_metrics = plot_process_noise(data, sim, years, rows, cols, shape,
+                                               out / "18_process_noise.png")
     land_mask_arr = np.asarray(data["land_mask"])
     age_structure_metrics = plot_age_structure(
         sim, years, rows, cols, shape, land_mask_arr, out / "10_age_structure.png", modern_era)
@@ -2124,7 +2486,8 @@ def main():
     memory_snapshot("map-viz-counterfactual", device)
     # Viability of the counterfactual's own world: no epizootic means K_base, hence a
     # larger viable area than the actual world's.
-    _, viab_cf = modern_viability(sim, years, modern_era, k_key="K_base_flat")
+    _, viab_cf = modern_viability(sim, years, modern_era,
+                                  k_key="K_flat" if "disease_mortality_amp" in sim else "K_base_flat")   # survival target: K has no disease
     counterfactual_metrics = plot_counterfactual_attribution(
         sim, cf_release_only, cf_no_disease, viab_cf, years, rows, cols, shape,
         land_mask_arr, out / "15_counterfactual_no_invasion.png", modern_era,
@@ -2148,9 +2511,37 @@ def main():
     q_asym_metrics = plot_q_asymmetry_attribution(
         sim, data, cfg, dcfg, years, rows, cols, shape,
         out / "17b_q_asymmetry_attribution.png", modern_era, names=z_names)
+    # Process-level diagnostics (19-23, 04b; 2026-11-06): evidence the count likelihood cannot see -- establishment timing
+    # vs documented first breeding, premature establishment, the low-density 'invisible band', early-CBC presences, Runge
+    # contribution, and the fitted mean as a MEAN count. Each figure is optional and never blocks the suite.
+    from process_diagnostics import run_process_diagnostics
+    process_metrics = run_process_diagnostics(sim, data, cfg, dcfg, years, rows, cols, shape, out, run_dir=run_dir)
     n50_raw = float(np.asarray(sim["n50_raw"])); n50 = float(np.logaddexp(0.0, n50_raw))
     transition_land = np.isfinite(transition)
+    subcell_metrics = None
+    if "subcell_beta_k_t" in sim:
+        lat = sim["latents"]
+        subcell_metrics = {
+            "beta_k": float(np.asarray(lat.get("subcell_beta_k", 0.0))),
+            "delta_f": float(np.asarray(lat.get("subcell_delta_f", 0.0))),
+            "beta_k_moderator": float(np.asarray(lat.get("subcell_beta_k_mod", 0.0))),
+            "sigma_s": (float(np.asarray(lat["subcell_sigma_s"]))
+                        if "subcell_sigma_s" in lat else None),
+            "sigma_s_moderator": float(np.asarray(lat.get("subcell_sigma_s_mod", 0.0))),
+            "beta_k_effective_p05_p50_p95": [float(x) for x in np.percentile(
+                np.asarray(sim["subcell_beta_k_t"]), [5, 50, 95])],
+            "sigma_s_effective_p05_p50_p95": ([float(x) for x in np.percentile(
+                np.asarray(sim["subcell_sigma_s_t"]), [5, 50, 95])]
+                if "subcell_sigma_s_t" in sim else None),
+            "capacity_target_fraction": (float(np.mean(np.asarray(
+                data["subcell_capacity_moderator"]) > 0))
+                if "subcell_capacity_moderator" in data else None),
+            "survival_target_fraction": (float(np.mean(np.asarray(
+                data["subcell_survival_moderator"]) > 0))
+                if "subcell_survival_moderator" in data else None),
+        }
     metrics = {
+        "process_diagnostics": process_metrics,
         "profile": args.profile, "checkpoint_step": int(checkpoint["step"]),
         "years": [int(years[0]), int(years[-1])],
         # The spans every "modern"/"baseline" number below was actually averaged
@@ -2197,6 +2588,18 @@ def main():
         # prior. Reported as the multiplier on K (exp of the trend, since K sits
         # near softplus's exponential regime) at each end of the timeline.
         "k_trend": _k_trend_metrics(data, sim),
+        # covariate_drift (E057): the per-field link-scale drift and its weights against their prior.
+        "covariate_drift": _covariate_drift_metrics(data, sim),
+        # readout.split (E066): amplitudes of the deviation vs level blocks, and the LAND-MEAN deviation term
+        # per field over time -- the continental trend the deviation block carries (competes with P0 / K trend).
+        "split_readout": _split_readout_metrics(data, sim),
+        # st_correction (E067): size and timing of the shared smooth habitat correction h(cell, t).
+        "st_correction": _st_correction_metrics(data, sim),
+        # process_noise (E070): realised noise vs its pinned sigma, and its era structure (figure 18).
+        "process_noise": process_noise_metrics,
+        # observation_mask holdouts (E070): held-out log predictive density, the ranking criterion.
+        "holdout": _holdout_metrics(data, sim),
+        "subcell_strata": subcell_metrics,
         # K's bounded dynamic range. If a large share of land sits at the floor, the
         # covariates are pushing capacity as low as the bound permits -- the same
         # pathology as a saturated disease ceiling, one route over.

@@ -195,7 +195,7 @@ def test_counterfactual_figure_and_metrics_survive_an_extinct_landscape():
     import tempfile
     sim, data, rows, cols, shape, land, T, pop = _counterfactual_fixture()
     zero = np.zeros_like(sim["simulated_density"])
-    sim = {**sim, "simulated_density": zero}
+    sim = {**sim, "simulated_density": zero, "Na_grid": zero}
     years = np.arange(1902, 1902 + T)
     era = (int(years[-10]), int(years[-1]))
     _, viab = modern_viability(sim, years, era, k_key="K_base_flat")

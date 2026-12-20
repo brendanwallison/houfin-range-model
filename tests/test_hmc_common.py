@@ -315,6 +315,7 @@ def _quad():
 
 
 _REFINE = {"max_iter": 200, "memory": 10, "tol_du": 1e-10, "tol_window": 5, "tol_grad": 1e-8,
+           "plateau_grad_max": float("inf"),
            "ckpt_every": 3, "log_every": 1000}
 
 

@@ -9,5 +9,8 @@
   },
   "coastline": {
     "fine_factor": 50
+  },
+  "timeline": {
+    "invasion_year": 1951
   }
 }

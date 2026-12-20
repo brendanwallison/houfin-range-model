@@ -1,0 +1,1 @@
+R=/scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_PNJ_F_gpu; ls $R </dev/null; grep -m1 '"stage": "start"' $R/seg1.log </dev/null | cut -c1-200; tail -c 300 $R/seg1/trace.jsonl </dev/null 2>/dev/null; grep -i "error\|Traceback" $R/seg1.log </dev/null | head -3

@@ -1,0 +1,4 @@
+17e4e3cf93aba24d6797ba178444a97a *src/model/age_forward.py
+39c946c7c96985cc9efd50dac64343d0 *src/model/age_priors.py
+6bc736853aa361b318526073f594abf6 *research/exp/invasion_sandbox/laplace_fit_diag.py
+3ec4146138d9b3c4cccf593ffd3a3aa3 *research/exp/invasion_sandbox/natal_lik.py

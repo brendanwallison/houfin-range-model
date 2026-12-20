@@ -1,0 +1,1 @@
+for n in c301-003 c316-009; do echo == $n; ssh -n -o BatchMode=yes $n "nvidia-smi --query-gpu=index,utilization.gpu,memory.used --format=csv,noheader; ps -eo pid,etime,args | grep -E 'laplace_fit|vi_|flow|python' | grep -v grep | cut -c1-160 | head -8"; done

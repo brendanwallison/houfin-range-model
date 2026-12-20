@@ -1,0 +1,164 @@
+{
+  "_paths_comment": "All paths are portable: ${HOUFIN_DATA} (raw + processed 27 km products) and ${HOUFIN_PROCESSED} (model inputs/results) expand at load time (src/config_utils.py). They default to <repo>/data and <repo>/data/processed for local dev; on HPC export HOUFIN_DATA/HOUFIN_PROCESSED.",
+  "datasets_root": "${HOUFIN_DATA}",
+  "processed_root": "${HOUFIN_PROCESSED}",
+  "ebird_version_year": 2023,
+  "ebird_raw_subdir": "ebird_weekly_2023",
+  "ebird_trends_version_year": 2022,
+  "ebird_trends_subdir": "ebird_trends_2022",
+  "trends": {
+    "_comment": "Gridded trend products aligned to the model grid by preprocess/bbs_trend.py and preprocess/ebird_trend.py (both keyed to community_trend_list). BBS: long-term %/yr per cell (nearest clip/pad, zero resampling -- ref grid is on the BBS lattice). eBird: abd_ppy (%/yr) + abd (mid-window rel. abundance) per cell, centroids projected from WGS84 and binned. Consumed by community_encoder/train_DESK/trend_community.py.",
+    "bbs_trend_grid": "${HOUFIN_DATA}/trends/bbs_trend_grid.npz",
+    "ebird_trend_grid": "${HOUFIN_DATA}/trends/ebird_trend_grid.npz",
+    "bbs_abund_grid": "${HOUFIN_DATA}/trends/bbs_abund_grid.npz"
+  },
+  "_ebird_trends_comment": "eBird Status & Trends 'trends' product, fetched from the SAME REST API + key as the weekly abundance (acquire/ebird.py --trends), NOT the ebirdst R package. Trends live under version year 2022 (2023 has none); objkey {year}/{sp}/trends/{sp}_{season}_ebird-trends_{year}.parquet, the season token discovered per-species from the listing. Tabular (one row per 27 km cell): abd_ppy (%/yr trend), abd_trend (cumulative %), abd (mid-window relative abundance), WGS84 lon/lat centroids, window 2012-2022.",
+  "species_list": "${HOUFIN_DATA}/avonet/reference_community_ranked.csv",
+  "community_trend_list": "${HOUFIN_DATA}/avonet/community_trend.csv",
+  "_community_trend_comment": "Written by identify/select_trend_community.py: the union of four per-axis top-N cuts (bbs.community_axes) over the species present in BOTH trend products (BBS tr{AOU}.tif AND eBird has-trends), House Finch excluded. Columns species_code, aou, season, sci_norm, mean_rank, category, migration. mean_rank is a SYNTHESIZED round-robin order over the union (a union has no natural total order, but three readers sort on this column); category records which axes chose each species, and migration is the AVONET class 1/2/3. Drives the trend downloads + the trend->annual community cube. Differs from the weekly community.",
+  "_focal_comment": "The transfer TARGET of the downstream statistical model. avonet.py already excludes it from reference_community_ranked.csv; this is the defense-in-depth code that the eBird selection + BBS crosswalk also filter, so a stale ranked list can never leak House Finch into the community Z.",
+  "focal_species_code": "houfin",
+  "timeline": {
+    "_comment": "Single source of truth for the model timeline (see src/temporal.py, docs/TEMPORAL.md). Model year T = climate bio-year Aug(T-1)->Jul(T), aligned to the ~June BBS count. first_year=1902 (first FULL bio-year, since climate obs start Jan 1901); end_year=2025 (newest BBS: 2026 release, 1966-2025 field seasons); invasion_year=1940 (NYC release; inv_timestep is DERIVED as invasion_year-first_year, never hardcoded); disease_start_year=1993 (winter the mycoplasmal-conjunctivitis epizootic began in the mid-Atlantic; disease_timestep is likewise DERIVED, and bounds the K-depression term in src/model/age_fields.py); bbs_start_year=1966 (first BBS field season -- the model runs from 1902 but has zero observational constraint before this year; used as a visualization reference line, never to gate/trim the model timeline itself). Land use/soil use the calendar-year-T state; only climate uses the bio-year window. Lagging covariates (e.g. LUH-3 ends 2024) are EMA-carried to end_year.",
+    "first_year": 1902,
+    "end_year": 2025,
+    "invasion_year": 1940,
+    "disease_start_year": 1993,
+    "bbs_start_year": 1966,
+    "bio_year_start_month": 8
+  },
+  "grid": {
+    "target_res_m": 27000,
+    "ref_raster": "${HOUFIN_DATA}/ref_grid_27km.tif",
+    "box_bounds": [-2976931.1039, -1523184.5953, 3071068.8961, 2067815.4047],
+    "box_crs": "ESRI:102003",
+    "_box_comment": "Fixed study-area extent (left, bottom, right, top) in box_crs = USA Contiguous Albers NAD83 (ESRI:102003), the native CRS of the USGS BBS mapping rasters (trend/abundance, 27 km). The box is the lon/lat region [-125..-66, 24..53] (CONUS + southern Canada; AK, far-northern Canada and most of Mexico clipped out) reprojected to 102003, with its ORIGIN SNAPPED to the BBS 27 km lattice (residues x=20068.8961, y=15815.4047 mod 27000) so BBS trend rasters land on this grid with ZERO resampling (clip/pad only). 133 rows x 224 cols at 27 km. build_ref_grid defaults to these when given no --base-raster/--bounds, so the canonical ref grid builds standalone on any machine.",
+    "_comment": "Single source of truth for the model grid. target_res_m is THE model resolution (27 km), matching the native resolution of the trend products this pipeline targets (USGS BBS mapping rasters, 27 km ESRI:102003; eBird Status & Trends, 27 km). Continental products (climate/climr, LUH-3, HYDE, SoilGrids, DEM, eBird abundance) are aggregated onto ref_raster via regrid.reproject_to_ref `average`; the BBS trend rasters share this CRS+lattice and align by nearest clip/pad (no resampling of the ground truth). Nonlinear steps (Ruzicka kernel/PCA for Z, quantiles, transforms) are applied at this resolution -- Z is built at 27 km, never pooled. The prior 25 km ESRI:102039 CONUS box and the older 16 km / 4 km BUI-grid pipeline both live in git history; BUI now ingests onto THIS lattice via src/data/preprocess/bui.py."
+  },
+  "regions": {
+    "_comment": "Named region rasters on the model grid, built by scripts and consumed by diagnostics. great_plains_zones is the gap-free west|barrier|east corridor partition (codes 1/2/3, nodata 0) written by scripts/build_great_plains_mask.py from the EPA/CEC Ecoregions Level I shapefile. The shapefile is NOT in git (/data/ is gitignored) and is not in download_all.sh, so the raster must be built where the vector lives and scp'd to HPC; consumers skip cleanly when it is absent. This key lives in data_config.json rather than age_model_config.json on purpose: the MAP fingerprint hashes the entire resolved age-model config, so adding a key there would invalidate resume of every existing checkpoint.",
+    "great_plains_zones": "${HOUFIN_PROCESSED}/regions/great_plains_zones_27km.tif"
+  },
+  "coastline": {
+    "_comment": "Terrestrial model mask (src/data/preprocess/land_mask.py). Natural Earth 10m polygonal lakes are subtracted from continental land on a fine grid before aggregation, so Great Lakes are water while narrow rivers are never expanded. The configured study exclusions deliberately encode Cuba/Bahamas as off-domain water for this model; Mexico is not excluded here. The terrestrial fraction is thresholded at land_fraction_tau (>=tau => model land).",
+    "land_source": "land_source/ne_10m_land.shp",
+    "lake_source": "land_source/ne_10m_lakes.shp",
+    "study_exclusion_source": "land_source/ne_10m_admin_0_countries.shp",
+    "study_exclude_iso_a3": ["CUB", "BHS"],
+    "land_fraction_tau": 0.5,
+    "fine_factor": 25
+  },
+  "avonet": {
+    "_comment": "Reference-community identification inputs, all auto-fetched by acquire/avonet.py. AVONET traits + BirdLife/BirdTree crosswalk + precomputed Hackett MCC phylogeny (.nex) from figshare ELEData.zip (found by name via the figshare v2 API) -> {datasets_root}/avonet. eBird taxonomy from the eBird API (ref/taxonomy/ebird, no key; the Cornell web CSV is Cloudflare-walled). Urban-tolerance indices from a separate public figshare article -> {datasets_root}/urban_avian.",
+    "figshare_article": "16586228",
+    "figshare_file": "ELEData.zip",
+    "extract_subdirs": ["TraitData", "PhylogeneticData"],
+    "ebird_taxonomy_url": "https://api.ebird.org/v2/ref/taxonomy/ebird",
+    "out_subdir": "avonet",
+    "urban_figshare_article": "19182503",
+    "urban_file": "spp_urban_indices.csv",
+    "urban_out_subdir": "urban_avian"
+  },
+  "dem": {
+    "_comment": "Global DEM for the climate elevation-quantile step (preprocess/elevation.py -> climr). Default: NOAA NCEI ETOPO 2022 60-arc-second (~1.85 km) surface elevation, a single global GeoTIFF over public HTTPS (no auth). Swap `url` for a finer DEM (e.g. GMTED2010 7.5-arc-second) if desired; elevation.py is source-agnostic.",
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif",
+    "out_subdir": "dem"
+  },
+  "elevation": {
+    "_comment": "preprocess/elevation.py reprojects the DEM onto a sub-grid fine_factor x finer than the model grid, then takes per-cell p10/p50/p90 elevation. fine_factor should be >= target_res/DEM_native so no DEM detail is lost (27 km / ~1.85 km ETOPO ~= 14.6 -> 15).",
+    "fine_factor": 15
+  },
+  "climate": {
+    "_comment": "climr downscaling. mode 'subgrid' (default): a grid x grid mesh of true-elevation sub-points per cell -> real spatial+elevation quantiles (captures horizontal gradients). mode 'elev_quantile': centroid at three elevation quantiles (elevation-only, cheaper). obs_ts_dataset feeds the annual observed series; obs year range clamps to climr's extent.",
+    "mode": "subgrid",
+    "subgrid": {"grid": 5},
+    "tiles": 8,
+    "obs_ts_dataset": "cru.gpcc",
+    "db_option": "local",
+    "climr_obs_min_year": 1901,
+    "climr_obs_max_year": 2024
+  },
+  "_dataverse_comment": "Harvard Dataverse (src/data/acquire/dataverse.py). The bui DOI is the DATASET that actually serves the files and is the one to keep; BUI_README.txt inside the download cites doi:10.7910/DVN/1WB9E4, which is the citation DOI for the broader 'Gridded Settlement Data for the Conterminous United States Over 200 years' deposit. They are not interchangeable -- do not 'correct' the one below to match the README.",
+  "dataverse": {
+    "server": "https://dataverse.harvard.edu",
+    "datasets": {
+      "bui": "doi:10.7910/DVN/CSLOJP"
+    },
+    "out_subdirs": {
+      "bui": "HBUI"
+    }
+  },
+  "_bui_comment": "HISDAC-US built-up intensity -> model grid (src/data/preprocess/bui.py). Source is 250 m EPSG:5070 (== ESRI:102039) float64 indoor building area in square feet, 43 snapshots at exactly 5-year spacing 1810-2020, CONTERMINOUS US ONLY; nodata is unset, so the rasters cover a rectangle and every cell outside CONUS reads 0.0. fine_factor is the sub-cell subdivision of the ref grid used before per-cell quantiling: 108 would nest 250 m exactly but costs a ~2.8 GB float64 intermediate per year, and 27 (~1 km, 729 samples per model cell) is ample for a quantile at 16x less memory. transform must stay non-null and invertible -- preprocess/bui.py needs it to compute the constant fill for cells outside the CONUS footprint, and it must match the bui stream's transform in esk_desk_config.json or the fill will not land at the in-coverage mean. The CONUS footprint itself comes from coastline.study_exclusion_source, read as an inclusion, because BUI encodes absence as 0 rather than nodata and so cannot report its own extent.",
+  "bui": {
+    "out_subdir": "bui_grid",
+    "fine_factor": 27,
+    "transform": {
+      "type": "log1p"
+    }
+  },
+  "zenodo": {
+    "server": "https://zenodo.org",
+    "datasets": {
+      "luh3": {
+        "record": "19261724",
+        "_comment": "LUH-3 v1.2 CMIP7 Historical (850-2024, 0.25deg). states + management only; transitions (17GB, flows not states) skipped.",
+        "files": [
+          "multiple-states_input4MIPs_landState_CMIP_UofMD-landState-3-1-2_gn_0850-2024.nc",
+          "multiple-management_input4MIPs_landState_CMIP_UofMD-landState-3-1-2_gn_0850-2024.nc"
+        ],
+        "_exclude_comment": "Uninformative management layers dropped from the covariate set: forest plantations (pltns, all-zero in LUH-3 V1), additional tree cover (addtc), 1st/2nd-generation biofuel crop fractions (cpbf1_*, cpbf2_*), plantation biofuel (pltns_bfuel), and wood-harvest carbon split (rndwd/fulwd/combf). All ~0 over North America.",
+        "exclude": [
+          "pltns", "pltns_bfuel", "addtc",
+          "cpbf1_c3ann", "cpbf1_c4ann", "cpbf1_c3per", "cpbf1_c4per", "cpbf1_c3nfx",
+          "cpbf2_c3ann", "cpbf2_c4ann", "cpbf2_c3per", "cpbf2_c4per", "cpbf2_c3nfx",
+          "rndwd", "fulwd", "combf"
+        ]
+      }
+    },
+    "out_subdirs": {
+      "luh3": "LUH3"
+    }
+  },
+  "soilgrids": {
+    "base_url": "https://files.isric.org/soilgrids/latest/data_aggregated/5000m",
+    "properties": ["sand", "silt", "clay", "phh2o", "soc", "bdod", "cec", "nitrogen"],
+    "depths": ["0-5cm", "30-60cm"],
+    "out_subdir": "soilgrids_5000m"
+  },
+  "hyde": {
+    "_comment": "HYDE 3.5 baseline netCDF (5 arc-min global, one file per variable spanning all time points). Confirmed accessible over plain HTTP at geo.public.data.uu.nl (not the bot-protected public.yoda.uu.nl). Add urban_area.nc etc. to files if needed.",
+    "base_url": "https://geo.public.data.uu.nl/vault-hyde/hyde35_c9_apr2025%5B1749214444%5D/original/gbc2025_7apr_base/NetCDF",
+    "files": ["population_density.nc", "urban_population.nc", "rural_population.nc"],
+    "out_subdir": "hyde35"
+  },
+  "sciencebase": {
+    "_comment": "USGS BBS releases via ScienceBase item file API. bbs = newest US/Canada release (2026 Release, 1966-2025). bbs_mexico = 2008-2018 UNPROCESSED (DOI 10.5066/P9L4KBDC); lacks RunType/RPID, incorporated with a quality covariate.",
+    "datasets": {
+      "bbs": {
+        "item": "6a0b0b0ab66b0188da36aedd",
+        "files": ["States.zip", "Routes.csv", "Weather.csv", "SpeciesList.csv", "RunType.pdf"]
+      },
+      "bbs_mexico": {
+        "item": "5f32af1082cee144fb313837",
+        "_comment": "whole_item (archive), NOT per-file: the per-file downloadUri for SpeciesData.csv 404s, which exits nonzero and would abort download_all.sh, while the whole-item archive downloads cleanly. SpeciesData.csv shipped as 0 bytes through mid-2026 and the ingest skipped Mexico non-fatally (bbs.load_mexico_observations returns None when it is missing or empty); it now downloads correctly, so Mexico rows enter as quality_tier 1. NOTE what that switches on: obs_quality is no longer constant, so the NB2 quality down-weighting in age_priors (guarded on max(obs_quality) > min(obs_quality)) begins sampling quality_conc_mult -- the model gains a parameter, and MAP results and the run fingerprint change accordingly.",
+        "whole_item": true
+      },
+      "bbs_trends": {
+        "item": "67507ae5d34ea60e89434c2e",
+        "_comment": "USGS BBS Mapping products 1966-2022 (DOI 10.5066/P1DPJPSI): per-species trend rasters tr{AOU}.tif = long-term geometric-mean %/yr population change 1966-2022, 27 km ESRI:102003 (NAD83 Albers), 516 species, 5-digit AOU code in the filename. Run download with --extract to unpack tr*.tif.",
+        "files": ["Trend maps raster tif files.zip"]
+      },
+      "bbs_abundance": {
+        "item": "67507ae5d34ea60e89434c2e",
+        "_comment": "Same ScienceBase item as bbs_trends: the ABUNDANCE rasters ra{AOU}.tif = 2018-2022 mean relative abundance (birds/route), 27 km ESRI:102003, 520 species. Used ONLY as the method-B deep-reconstruction scale (trend_community: deep past = k*B/f, k=median(eBird/BBS present)), NOT as community abundance values. Run download with --extract to unpack ra*.tif.",
+        "files": ["Abundance maps raster tif files.zip"]
+      }
+    },
+    "out_subdirs": {
+      "bbs": "bbs_2026_release",
+      "bbs_mexico": "bbs_mexico_unprocessed",
+      "bbs_trends": "bbs_trend_maps",
+      "bbs_abundance": "bbs_abund_maps"
+    }
+  }
+}

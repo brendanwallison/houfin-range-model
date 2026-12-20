@@ -1,0 +1,114 @@
+== gpu_run.sh
+#!/bin/bash
+# = tacc_claude_run.sh (GPU) with CODE overridable (code_diag for diagnostic flags). Used by staged gpuq tasks (cpuq/gpu_task.sh).
+set -euo pipefail
+ROOT=/work/07980/bwa386/ls6/houfin
+CODE=${CODE:-$ROOT/research/takeover_claude/code}
+export HOUFIN_DATA=$SCRATCH/houfin/data HOUFIN_PROCESSED=$ROOT/processed
+export PYTHONPATH="$CODE:$CODE/src:$CODE/scripts/viz:$CODE/research/exp/invasion_sandbox:$CODE/research/exp"
+export DATA_CONFIG=$CODE/config/overlays/grid54_data.json
+export HOUFIN_Z_FLOAT32=1 HOUFIN_MODEL_PRECISION=float64 SBX_PRECISION=float64 PYTHONUNBUFFERED=1
+export SBX_STEP=step43_factor_p2_veit_s41
+export SBX_REFINED=$HOUFIN_PROCESSED/model_results/refined_float64__age_map_float32_grid54_step43_factor_p2_veit_s41_quick90
+export TAKEOVER_CODE_ROOT=$CODE
+export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=${XLA_PYTHON_CLIENT_MEM_FRACTION:-.45}
+export XLA_FLAGS=--xla_gpu_enable_command_buffer=
+# 11-16: node-local CUDA JIT cache (two refits hung for hours in D state on /home1/.nv/ComputeCache on v330-013)
+export CUDA_CACHE_PATH=/tmp/nvcache_breallis_DeepLearner
+cd $CODE
+# 11-17: NaN-gradient fix in age_forward.adult_journey_membership (double where); default ON for every run, override with HOUFIN_AJ_MEMB_SAFE=0
+export HOUFIN_AJ_MEMB_SAFE=${HOUFIN_AJ_MEMB_SAFE:-1}
+exec $ROOT/venv/bin/python "$@"
+== plan2.py head
+"""plan2.py RUNDIR MAXIT INIT -> 'RUN init maxiter segdir done' | 'DONE best segdir 0 done' (resume across segments, as levers/plan.py)."""
+import sys, json, glob, os
+R, MAX, INIT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+segs = sorted([p for p in glob.glob(f'{R}/seg[0-9]*') if os.path.isdir(p)], key=lambda p: int(p.rsplit('seg', 1)[1]))
+tot = 0
+for s in segs:
+    it = 0
+    if os.path.exists(f'{s}/result.json'):
+        it = json.load(open(f'{s}/result.json'))['iterations']
+    elif os.path.exists(f'{s}/trace.jsonl'):
+        for l in open(f'{s}/trace.jsonl'):
+            try: it = max(it, int(json.loads(l).get('iteration', 0)))
+            except Exception: pass
+    tot += it
+last = segs[-1] if segs else None
+if last and os.path.exists(f'{last}/result.json'):
+    r = json.load(open(f'{last}/result.json'))
+    stalled = 0
+    for s in segs:
+        if os.path.exists(f'{s}/result.json'):
+            q = json.load(open(f'{s}/result.json'))
+            if q.get('gradient_l2', 0) > 1000 and 'TOTAL NO. OF ITERATIONS' not in q['message']: stalled += 1
+    # a stop with a large gradient is an L-BFGS stall, not convergence: restart from best_params (fresh memory), up to 4 times
+    if tot >= MAX or ('TOTAL NO. OF ITERATIONS' not in r['message'] and (r.get('gradient_l2', 0) <= 1000 or stalled >= 4)):
+        print('DONE', f'{last}/best_params.npz', 0, last, tot); sys.exit()
+init = INIT
+for s in reversed(segs):
+    if os.path.exists(f'{s}/best_params.npz'): init = f'{s}/best_params.npz'; break
+print('RUN', init, max(MAX - tot, 1), f'{R}/seg{len(segs) + 1}', tot)
+== trees
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand3
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand4
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand5
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7
+== APC grep cand7
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7/research/exp/invasion_sandbox/laplace_fit_diag.py:1755:        if os.environ.get('HOUFIN_NATAL_APC_SAVE'):   # patch_apc 12-11
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7/research/exp/invasion_sandbox/laplace_fit_diag.py:1756:            np.savez(os.environ['HOUFIN_NATAL_APC_SAVE'], adult_pa=np.asarray(nat['adult_pa'], np.float64), init=str(a.init))
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7/research/exp/invasion_sandbox/laplace_fit_diag.py:1757:        if os.environ.get('HOUFIN_NATAL_APC_LOAD'):   # patch_apc 12-11
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7/research/exp/invasion_sandbox/laplace_fit_diag.py:1758:            _apl = np.asarray(np.load(os.environ['HOUFIN_NATAL_APC_LOAD'])['adult_pa'], np.float64)
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7/research/exp/invasion_sandbox/laplace_fit_diag.py:1760:                raise SystemExit(f'REFUSE: HOUFIN_NATAL_APC_LOAD shape {_apl.shape} != {np.shape(nat["adult_pa"])}')
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7/research/exp/invasion_sandbox/laplace_fit_diag.py:1761:            print(json.dumps(dict(stage='natal_apc_load', file=os.environ['HOUFIN_NATAL_APC_LOAD'], computed_mean=float(np.mean(np.asarray(nat['adult_pa']))), loaded_mean=float(_apl.mean()))), flush=True)
+== APC env in launcher
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/hmc/smc_fp_run.sh:8:# init = flow-mean params (FIN_flowmean_init.npz); natal constants loaded from the locked optimum (HOUFIN_NATAL_APC_LOAD);
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/hmc/smc_fp_run.sh:21:eval "$(grep '^export CODE=' $T | sed 's|takeover_claude/code_cand5|takeover_claude/code_cand7|')"
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/hmc/smc_fp_run.sh:22:export XLA_PYTHON_CLIENT_MEM_FRACTION=.90 AGE_MODEL_CONFIG=$(grep '^OV=' $T | cut -d'"' -f2) HOUFIN_NATAL_APC_LOAD=$I/apc_fp.npz
+/work/07980/bwa386/ls6/houfin/research/takeover_claude/hmc/smc_fp_run.sh:30:env | grep -E '^(HOUFIN_|SMC_|CODE=|AGE_MODEL_CONFIG=)' | sort > $OUT/env_$(date +%s).txt
+== smc_fp_leg.slurm
+#!/bin/bash
+#SBATCH -A DEB23008
+#SBATCH -p gpu-a100
+#SBATCH -t 48:00:00
+#SBATCH -N 1
+#SBATCH -n 1
+#SBATCH -o /work/07980/bwa386/ls6/houfin/research/takeover_claude/hmc/logs/smc_fp_leg.o%j
+# smc_fp_leg.slurm NAME SEED (12-13): next leg of an FP SMC island on a fresh 3-GPU node; smc_fp_run.sh resumes from smc_state.npz
+# (pws10 keyed draws: a resumed run reproduces the uninterrupted one). Submitted with --dependency=afterany:<current leg>.
+bash /work/07980/bwa386/ls6/houfin/research/takeover_claude/hmc/smc_fp_run.sh ${1:?} ${2:?}
+== smc_fp_run.sh
+#!/bin/bash
+# smc_fp_run.sh OUTNAME SEED (12-12): = smc_fin_run3.sh for the FINAL model with the PERSISTENCE FIELD (user 12-12): task 04_SCR_KA_FP_F (OV KA_mv_FP), apc_fp.npz, FP_smcref_flowmean.npz, FP_flowmean_init.npz. Header below is run3s.
+# smc_fin_run.sh OUTNAME SEED (12-11): ONE island of the final-model posterior on ONE 3-GPU node (user 12-10: 3-GPU nodes only,
+# no juggling). Run INSIDE a gpu-a100 job via srun --overlap; uses every GPU of the node (rank 0 + local workers), no remote
+# workers, no gpuq requeue (legs resumed by hand from smc_state.npz). Settings = CAND2 production (hmc/c2one_run2.sh) except:
+# code_cand7 + locked final model overlay / env / data (04_SCR_KA_FP_F_gpu.task); reference = Gaussian with the flow
+# draws' covariance centred at the flow mean (inits/smcfin/FIN_smcref_flowmean.npz, SMC_REF_MODE off, SMC_FLOOR 1e-6);
+# init = flow-mean params (FIN_flowmean_init.npz); natal constants loaded from the locked optimum (HOUFIN_NATAL_APC_LOAD);
+# SMC_KFINAL 16 (CAND2: 8). Time-aware: stops >= 1.2 h before the job ends, at a stage boundary.
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; F=$B/runs/final; H=$B/hmc; Q=$B/runs/cpuq; I=$B/inits/smcfin
+NAME=${1:?}; SEED=${2:?}; OUT=$F/$NAME; mkdir -p $OUT; J=${SLURM_JOB_ID:?}; me=$(hostname -s); LOG=$OUT/legs.log
+[ -f $OUT/smc_final.npz ] && { echo "done already" >> $LOG; exit 0; }
+L=$(squeue -h -j $J -o %L | awk -F'[-:]' '{ if (NF==4) print ($1*86400+$2*3600+$3*60+$4); else if (NF==3) print ($1*3600+$2*60+$3); else print ($1*60+$2) }')
+MARGIN=${SMC_LEG_MARGIN_H:-$( [ "$(nvidia-smi -L | grep -c GPU)" -ge 3 ] && echo 3.0 || echo 6.0 )}   # 12-11: pws10 checks the budget only BEFORE a stage; margin must exceed one stage (~2 h on 3 GPUs, ~5 h on 1)
+HRS=$(python3 -c "print(round(max(0.0, ${L:-0}/3600. - $MARGIN), 2))")
+NG=$(nvidia-smi -L | grep -c GPU)
+[ "$NG" -ge 1 ] && [ "$NG" -le 3 ] || { echo "$(date '+%m-%d %T') REFUSE: $NG GPUs on $me" >> $LOG; exit 2; }   # 12-11: 1-3 local GPUs (one node; results do not depend on the worker count)
+for i in $(seq 0 $((NG-1))); do u=$(nvidia-smi -i $i --query-gpu=memory.used --format=csv,noheader,nounits | tr -d ' '); [ "${u:-99999}" -gt 1500 ] && { echo "$(date '+%m-%d %T') REFUSE: GPU $i busy ($u MiB)" >> $LOG; exit 2; }; done
+export CUDA_VISIBLE_DEVICES=0; if [ "$NG" -gt 1 ]; then export SMC_WORKER_GPUS=$(seq -s, 1 $((NG-1))); else unset SMC_WORKER_GPUS; fi; unset SMC_REMOTE_WORKERS SMC_W SMC_STOP_AFTER_STAGE SMC_CHECK_RESUME SMC_POCKETS SMC_CAL SMC_TEST_IDENTITY_HESS SMC_REF_MAXITER
+T=$Q/tasks_gpu/04_SCR_KA_FP_F_gpu.task
+eval "$(grep '^export CODE=' $T | sed 's|takeover_claude/code_cand5|takeover_claude/code_cand7|')"
+export XLA_PYTHON_CLIENT_MEM_FRACTION=.90 AGE_MODEL_CONFIG=$(grep '^OV=' $T | cut -d'"' -f2) HOUFIN_NATAL_APC_LOAD=$I/apc_fp.npz
+eval "DATA=$(grep '^DATA=' $T | cut -d= -f2-)"; eval "EXTRA=$(grep '^EXTRA=' $T | cut -d= -f2-)"
+export HMC_TAIL_PRIOR=15:0:1,18:0:1,17:-5:3 SMC_FIX_TAIL='cbc_counts[3],natal.gamma_raw,natal.g_adult'
+export SMC_DIR=$OUT SMC_REF_MODE=0 SMC_FLOOR=1e-6 SMC_N=128 SMC_K=2 SMC_KFINAL=16 SMC_ESS=.8 SMC_MOVE=hmc SMC_H0=.005 SMC_LF=40 \
+       SMC_DR=1 SMC_DR_K=5 SMC_DR_LMAX=80 SMC_JMIN=1 SMC_REWHITEN=1 SMC_COV_DEDUP=1 SMC_PRECOND_GROUPS=w_scale_raw SMC_PRECOND_SCALE=0.5 \
+       SMC_WORKER_START_TIMEOUT=2400 SMC_WORKER_TIMEOUT=3600 SMC_WORKER_TOL=1e-3
+[ -f $OUT/smc_mass.npz ] || cp $I/FP_smcref_flowmean.npz $OUT/smc_mass.npz
+echo "$(date '+%m-%d %T') start job $J host $me gpus $NG hours $HRS code $CODE" >> $LOG
+env | grep -E '^(HOUFIN_|SMC_|CODE=|AGE_MODEL_CONFIG=)' | sort > $OUT/env_$(date +%s).txt
+nvidia-smi --query-gpu=timestamp,index,memory.used,utilization.gpu --format=csv,noheader -l 60 > $OUT/gpumem_$(date +%s).csv 2>/dev/null & MP=$!
+$Q/gpu_run.sh $H/laplace_fit_smc_pws10.py $DATA $EXTRA --hmc --init $I/FP_flowmean_init.npz --out $OUT/launch_$(date +%s) --seed $SEED --hmc_hours $HRS >> $OUT/run.log 2>&1; rc=$?
+kill $MP 2>/dev/null
+echo "$(date '+%m-%d %T') exit rc $rc stages $(grep -c '"stage": "smc_stage"' $OUT/smc_trace.jsonl 2>/dev/null) final $( [ -f $OUT/smc_final.npz ] && echo yes || echo no)" >> $LOG

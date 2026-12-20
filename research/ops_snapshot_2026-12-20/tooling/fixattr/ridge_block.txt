@@ -1,0 +1,34 @@
+    if 'ridge' in STAGES:   # 12-15 both-free: Hessian columns of n50_raw / log_inv_total, profile curvature, ridge straightness
+        NEW = ['n50_raw', 'log_inv_total']; inew = [li[n] for n in NEW]; R['ridge_idx'] = inew
+        ftot = jax.jit(lambda x, bg: terms(x, bg)['total'])
+        gfn = jax.jit(lambda x, bg: jax.value_and_grad(lambda xx: terms(xx, bg)['total'])(x))
+        f0, g0 = gfn(x0, big); hold.clear(); g0 = np.asarray(g0); R['ridge_f0'] = float(f0); R['ridge_g_new'] = g0[inew].tolist()
+        log(stage='ridge_g', f0=float(f0), g_new=g0[inew].tolist(), gnorm=float(np.linalg.norm(g0))); save()
+        eps = float(os.environ.get('RF_RIDGE_EPS', '1e-3')); Hc = []
+        for n, i in zip(NEW, inew):
+            gp = np.asarray(gfn(x0.at[i].add(eps), big)[1]); hold.clear()
+            gm = np.asarray(gfn(x0.at[i].add(-eps), big)[1]); hold.clear()
+            h = (gp - gm) / (2 * eps); Hc.append(h); np.save(OUT / f'ridge_hcol_{n}_{TAG}.npy', h)
+            log(stage='ridge_hcol', name=n, hii=float(h[i]), finite=bool(np.all(np.isfinite(h)))); save()
+        Hc = np.array(Hc)   # (2, n)
+        M = np.load(os.environ['RF_MASS'], allow_pickle=True); Hoo = np.asarray(M['H']); xm = np.asarray(M['x0'])
+        keep = np.array([j for j in range(len(labs)) if j not in inew]); assert len(keep) == Hoo.shape[0], (len(keep), Hoo.shape)
+        xd = np.asarray(x0)[keep] - xm; R['ridge_x_vs_mass'] = dict(maxabs=float(np.max(np.abs(xd))), at=labs[keep[int(np.argmax(np.abs(xd)))]], corr=float(np.corrcoef(np.asarray(x0)[keep], xm)[0, 1]))
+        log(stage='ridge_map', **R['ridge_x_vs_mass'])
+        Hnn = Hc[:, inew]; Hno = Hc[:, keep]
+        ev = np.linalg.eigvalsh(Hoo); R['ridge_Hoo_eig'] = [float(ev.min()), float(ev.max())]
+        C = np.linalg.solve(Hoo, Hno.T)   # (n_o, 2): others' linear response per unit new coord = -C
+        S = Hnn - Hno @ C; R['ridge_Hnn'] = Hnn.tolist(); R['ridge_schur'] = S.tolist()
+        log(stage='ridge_schur', Hnn=Hnn.tolist(), S=S.tolist()); save()
+        steps = [float(s) for s in os.environ.get('RF_RIDGE_STEPS', '-0.2,-0.1,0.1,0.2').split(',')]
+        dirs = {'n50': np.array([1., 0.]), 'founders': np.array([0., 1.]), 'joint': np.array([1., 1.]) / np.sqrt(2)}
+        out = {}
+        for dn, u in dirs.items():
+            for t in steps:
+                dl = t * u; d = np.zeros(len(labs)); d[inew] = dl; d[keep] = -C @ dl
+                fx = float(ftot(x0 + jnp.asarray(d), big)); hold.clear()
+                df_fixed_pred = float(g0[inew] @ dl + .5 * dl @ Hnn @ dl)
+                dfix = np.zeros(len(labs)); dfix[inew] = dl; ffix = float(ftot(x0 + jnp.asarray(dfix), big)); hold.clear()
+                pred = float(g0 @ d + .5 * dl @ S @ dl)
+                out[f'{dn}_{t:+.2f}'] = dict(ridge_actual=fx - float(f0), ridge_pred=pred, fixed_actual=ffix - float(f0), fixed_pred=df_fixed_pred, max_other_shift=float(np.max(np.abs(d[keep]))), other_shift_at=labs[keep[int(np.argmax(np.abs(d[keep])))]])
+                log(stage='ridge_step', dir=dn, t=t, **out[f'{dn}_{t:+.2f}']); R['ridge_steps'] = out; save()

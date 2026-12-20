@@ -1,0 +1,3 @@
+cd /mnt/c/Users/brend/AppData/Local/Temp/claude/23b2334d1d63b197/1d135948-c54f-4d07-94f0-cc6b964cfcd5/scratchpad/chainjr || exit 1
+ssh -o BatchMode=yes -S ~/.ssh/cm-tacc tacc "cat > /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr/pars.slurm" < pars.slurm || exit 1
+ssh -o BatchMode=yes -S ~/.ssh/cm-tacc tacc 'set -e; Q=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/cpuq; for a in SPL0 AMP5 AMP5C; do for s in F HO; do t=04_SCR_KAJR_${a}_${s}_gpu; test -e $Q/tasks_gpu/$t.task; test ! -e $Q/done/$t; test ! -e /scratch/07980/bwa386/houfin_cpuq/SCR/$t; done; done; echo checks ok; cd /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr && sbatch pars.slurm 2>&1 | tail -1; squeue -u bwa386 -o "%.10i %.16P %.14j %.8T %.10l %R"' </dev/null

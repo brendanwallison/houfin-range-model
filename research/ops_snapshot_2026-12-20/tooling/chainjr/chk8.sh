@@ -1,0 +1,1 @@
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; grep -n "plan2\|DONE\|RUN\|maxiter\|gtol\|converge" $B/runs/cpuq/gpu_task_j.sh | head -30; cat /scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_F_gpu/plan2 2>/dev/null; find /scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_F_gpu -maxdepth 1 -type f

@@ -1,0 +1,1 @@
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; tail -6 $B/runs/jr/chain.log; S=/scratch/07980/bwa386/houfin_cpuq/SCR; ls -la $S/04_SCR_KAJR_F_gpu/; grep '"iteration"' $S/04_SCR_KAJR_F_gpu/seg2.log | tail -1 | cut -c1-100; tail -2 $S/04_SCR_KAJR_F_gpu/seg2.log | cut -c1-300

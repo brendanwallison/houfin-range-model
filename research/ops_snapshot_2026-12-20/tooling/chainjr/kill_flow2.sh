@@ -1,0 +1,3 @@
+srun -p gpu-a100 -A DEB23008 --jobid=3677985 --overlap -t 0:03:00 -N1 -n1 bash -c 'kill 785352 785389; sleep 1; kill 785390; sleep 8; ps -eo pid,args | grep jr_flow2_s2 | grep -v grep | cut -c1-120; nvidia-smi --query-gpu=index,utilization.gpu,memory.used --format=csv,noheader' </dev/null
+echo "$(date +%m-%d\ %H:%M:%S) c304-001 3677985 flow 2 stopped by Claude (user 12-14: one flow is enough now); GPU2 to free-Allee arm" >> /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr/chain.log
+ls /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/gpuq </dev/null | grep "mvlock_c304"; cat /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/gpuq/mvlock_c304-001_2/who </dev/null

@@ -1,0 +1,1 @@
+bash /mnt/c/Users/brend/AppData/Local/Temp/claude/23b2334d1d63b197/1d135948-c54f-4d07-94f0-cc6b964cfcd5/scratchpad/fixattr/intromix_run.sh imx5_end 21-31 11 IMX_CODE=code_cand7jr5_flm4 IMX_STAGES=terms,jvp,fd HOUFIN_INTRO_MIX=1 HOUFIN_INTRO_MIX_END=1 RF_JVP_NAMES=intro_mix_end_z RF_FD_NAMES=intro_mix_end_z RF_FD_H=0.05,0.2 RF_RHO_STEPS=-1.645,-1,1,1.645

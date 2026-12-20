@@ -1,0 +1,1 @@
+ls -la /scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_F280_F_gpu/seg1 /scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_F280_HO_gpu/seg1; tail -3 /scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_F280_F_gpu/seg1.log

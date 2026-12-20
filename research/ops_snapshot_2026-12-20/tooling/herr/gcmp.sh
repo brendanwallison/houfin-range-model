@@ -1,0 +1,3 @@
+SC=/scratch/07980/bwa386/houfin_cpuq/SCR
+for a in HERRPIN05_F HERRS50_F HERR05_F HERRS25_F HERRS50REL_F FINDWNS05_F; do d=$SC/04_SCR_KAJR_${a}_gpu; [ -d $d ] || continue
+ l=$(ls -t $d/seg*.log 2>/dev/null | head -1); echo "== $a $l"; grep '"iteration"' $l | tail -1 | python3 -c "import sys,json;d=json.loads(sys.stdin.read());print(d['iteration'],round(d['objective'],1),'gl2',round(d.get('grad_l2',0)),'gmax',round(d.get('grad_max',0)))"; grep -h '"message"' $d/seg*.log | python3 -c "import sys,json;[print(json.loads(l)['message'],json.loads(l)['iterations']) for l in sys.stdin]" | tail -3; done

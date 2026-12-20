@@ -1,0 +1,18 @@
+        def _sites(x, bg):
+            parts(x, None, {**small, **bg}); tr = hold.pop('tr'); o = {}
+            for nm in NEW:
+                s = tr[nm]; o[nm] = dict(type=s['type'], value=jnp.asarray(s['value']), lp=site_lp(s) if s['type'] == 'sample' else jnp.asarray(0.),
+                                         loc=jnp.asarray(getattr(s['fn'], 'loc', jnp.nan)) if s['type'] == 'sample' else jnp.nan,
+                                         scale=jnp.asarray(getattr(s['fn'], 'scale', jnp.nan)) if s['type'] == 'sample' else jnp.nan)
+            return o
+        _so = {k: {kk: (vv if isinstance(vv, str) else float(np.asarray(vv))) for kk, vv in v.items()} for k, v in jax.jit(_sites, static_argnums=())(x0, big).items()} if False else None
+        _tr_eager = None
+        try:
+            parts(x0, None, {**small, **big}); _tr = hold.pop('tr')
+            _so = {nm: dict(type=_tr[nm]['type'], value=float(np.asarray(_tr[nm]['value'])),
+                            lp=(float(np.asarray(site_lp(_tr[nm]))) if _tr[nm]['type'] == 'sample' else None),
+                            loc=(float(np.asarray(getattr(_tr[nm]['fn'], 'loc', np.nan))) if _tr[nm]['type'] == 'sample' else None),
+                            scale=(float(np.asarray(getattr(_tr[nm]['fn'], 'scale', np.nan))) if _tr[nm]['type'] == 'sample' else None)) for nm in NEW}
+        except Exception as ex:
+            _so = dict(error=repr(ex))
+        R['ridge_sites'] = _so; log(stage='ridge_sites', sites=_so); save()

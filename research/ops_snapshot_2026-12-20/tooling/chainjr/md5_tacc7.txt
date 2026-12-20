@@ -1,0 +1,6 @@
+50229176b1661155c9222e8825a75f89  src/model/age_forward.py
+6dc0195ee76c3cc62cf996edb9d90c77  src/model/age_priors.py
+4af5dbaf3f9f98707786bdeb0292df73  research/exp/invasion_sandbox/laplace_fit_diag.py
+d7066ccbf6036e6356b01dedee041da1  research/exp/invasion_sandbox/natal_lik.py
+d97012288454bf8b1f2ce664e0392159  research/exp/invasion_sandbox/bbl_prep.py
+ls: cannot access '/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7jr': No such file or directory

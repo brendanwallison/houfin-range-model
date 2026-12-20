@@ -1,0 +1,171 @@
+=================== hmc/vi_task_fp.sh
+#!/bin/bash
+# vi_task_fp.sh (12-11): = vi_task_fin.sh for the calibration-field arm FP (persistence field): overlay KA_mv_FP, init 04_SCR_KA_FP_F MAP, mass FP_mass
+# vi_task_fin.sh METHOD SEED [TAG] (12-10): FINAL candidate (weak A+B: NB2 + MV + A1 + B1 + ratio sd .5 + order sd .5), code/overlay/env/data = runs/cpuq/tasks_gpu/04_SCR_KA_MVA1B1RDw_F_gpu.task; built by mk_vi_fin.py from vi_task_pnk.sh (12-05): = vi_task_lgz.sh for the 12-05 candidate PNKL100 (POP base: LGz + population adult
+# leaving prior; separate native / introduced kernels, SD 0.2 kernel prior; literature 54-km leaving modes; adult distance prior
+# mode 100 km, kappa 8), i.e. the code / overlay / env / data of runs/cpuq/tasks_gpu/04_SCR_PNKL100_F_gpu.task, init = its MAP
+# (VI_PNK_INIT -- a VI_ variable so requeues keep it -- default the PNKL100_F seg1 best_params; set it to a continuation when one exists). Mass file $VR/ref/FP_mass.npz.
+# code / overlay / env / data arguments of runs/cpuq/tasks_gpu/04_SCR_LGz_F_gpu.task, init = its MAP (seg1/best_params.npz,
+# objective 206,914.8). Same target convention as the W3_R1 SMC: SMC_FIX_TAIL holds the three flat tail coordinates (identical
+# labels and values in this model), HMC_TAIL_PRIOR is kept for parity (all three of its slots are fixed, so it adds nothing).
+# METHOD=prep: build the whitening reference ($VR/ref/FP_mass.npz) with vi_prep_mass.py (pws9's SMC prep: SMC_REF_MODE L-BFGS,
+#   HVP Hessian, eigh, calibration) and stop; done marker = $OUT/vi_prep.json.
+# Other METHODs: vi_fit.py with VI_MASS=$VR/ref/FP_mass.npz (no SMC particles: VI_SMC_FINAL unset); done marker = result.json.
+# Per-GPU lock as vi_task.sh (+ stale-lock removal when the holder's Slurm job is gone). Requeue (fixes 12-03 lost runs):
+#   - TERM to this shell -> TERM python, requeue (as vi_task.sh);
+#   - python killed by a signal (rc 129..159, e.g. 143 when the slot's TERM reaches python but not this shell) -> requeue;
+#   - SIGKILL of the whole slot (no shell code runs): $OUT/heartbeat is touched every 60 s; vi_pnk_check.sh (run at the start of
+#     every vi_task_pnk.sh, or by hand / a watcher) requeues any lgz run with no done marker, no FAILED, a heartbeat > 15 min old and
+#     no pending task.
+# Python failure (rc 1..128) is NOT requeued (no crash loops): $OUT/FAILED + run.log.
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; G=$B/runs/gpuq; Q=$B/runs/cpuq; H=$B/hmc
+M=${1:?}; SEED=${2:?}; TAG=${3:-fp_${M}_s${SEED}}; VR=/scratch/07980/bwa386/houfin_vi; OUT=$VR/runs/$TAG; mkdir -p $OUT
+me=$(hostname -s); PRI=a_00006; [ $M = prep ] && PRI=a_00005; PRI=${VI_QPRI:-$PRI}; TN=${PRI}_vi_${TAG}.sh   # VI_QPRI: requeue keeps the queue position
+RES=$OUT/result.json; [ $M = prep ] && RES=$OUT/vi_prep.json
+ENVS="$(env | grep -E '^VI_' | grep -vE '^VI_(METHOD|DIR|PREP_COPY)=' | tr '\n' ' ')"
+vlog() { echo "$(date '+%m-%d %T') $me $TAG $*" >> $VR/vi.log; }
+printf '#!/bin/bash\n%s bash %s/vi_task_fp.sh %s %s %s\n' "$ENVS" $H $M $SEED $TAG > $OUT/requeue_task.sh; echo $TN > $OUT/requeue_name
+requeue() { cp $OUT/requeue_task.sh $G/pending/$TN; vlog "requeued ($1)"; }
+[ -f $RES ] && { vlog "already done"; exit 0; }
+rm -f $OUT/FAILED
+NG=$(nvidia-smi -L 2>/dev/null | grep -c GPU); GL=
+for i in $(seq 0 $((${NG:-1}-1))); do
+  used=$(nvidia-smi -i $i --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')
+  [ "${used:-99999}" -gt 1500 ] && continue
+  [ "${NG:-1}" -eq 1 ] && [ -d $G/mvlock_$me ] && continue
+  L_=$G/mvlock_${me}_$i
+  if [ -d $L_ ]; then   # stale lock: holder's Slurm job no longer exists (slot killed before the lock was released)
+    hj=$(awk '{print $2}' $L_/who 2>/dev/null)
+    if [ -n "$hj" ] && [ "$hj" != x ] && [ "$hj" != "${SLURM_JOB_ID:-}" ] && [ -z "$(squeue -h -j $hj -o %i 2>/dev/null)" ]; then
+      rm -rf $L_; vlog "removed stale lock $L_ (job $hj gone)"; fi
+  fi
+  if mkdir $L_ 2>/dev/null; then GL=$L_; export CUDA_VISIBLE_DEVICES=$i; break; fi
+done
+[ -z "$GL" ] && { sleep 60; requeue "no free GPU on $me"; exit 0; }
+echo "vi_$TAG ${SLURM_JOB_ID:-x} $(date +%s)" > $GL/who
+export AGE_MODEL_CONFIG=/work/07980/bwa386/ls6/houfin/research/takeover_claude/refit1202/finch/scr/ov/OV_SCR_ddLw_c22_litad100_KA_mv_FP.json XLA_PYTHON_CLIENT_MEM_FRACTION=.90
+export CODE="/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand5" HOUFIN_SMOOTH_KINKS=1 HOUFIN_CONC_AT_MU0= HOUFIN_AJ_MEMB_SAFE=1 HOUFIN_SETTLE_PERPIECE=1 HOUFIN_PATH_FINE=1 HOUFIN_OOR_HINGE=1 HOUFIN_BBL_SAFELOG=1 HOUFIN_BAND_SETTLE=1 HOUFIN_ADULT_RES=1 HOUFIN_DEP_CAP=1 HOUFIN_DEP_LOGIT=1 HOUFIN_POP_LEAVE_PRIOR=1 HOUFIN_NATK=1 HOUFIN_REC_PRIOR=1 HOUFIN_AJ_MEMB_EXACT=1 HOUFIN_NEST_NOALLEE=1 HOUFIN_NO_BLATE=1 HOUFIN_LEAVE_REAL=1 HOUFIN_PSI_ANNUAL=1 HOUFIN_ADULT_RES_RHOINIT=0.2 HOUFIN_LEAVE_REF=/work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/leave_ref_KA_F.npz HOUFIN_LEAVE_RATIO=1 HOUFIN_DISP_ORDER=1 HOUFIN_LEAVE_RATIO_SD=0.5 HOUFIN_DISP_ORDER_SD=0.5
+# (HOUFIN env: the export CODE line above, verbatim from the fit task)
+export HMC_TAIL_PRIOR=15:0:1,18:0:1,17:-5:3 SMC_FIX_TAIL='cbc_counts[3],natal.gamma_raw,natal.g_adult'
+INIT=${VI_FP_INIT:-/scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KA_FP_F_gpu/seg1/best_params.npz}
+DATA="--range_absence $B/inits/oor1124/range_absence_oor150.npz --specimens $B/inits/oor1124/specimens_oor150.npz --specimen_counts --native_viable $B/inits/native_viable_cells_eco.npz --native_viable_scale .05 --cbc_counts $B/inits/oor1124/cbc_early_oor150.npz --cbc_count_mode latent --cbc_source bbl --cbc_bbl_pairs $B/inits/bbl_summer_winter_pairs_nozero.csv --cbc_drift lin --bbl $B/inits/bbl_adult_marray.npz --bbl_until 2024 --bbl_disease --cbc_include_holdout --drop_pseudozeros"
+EXTRA="--natal_gamma_fixed 0 --oor $B/inits/oor1124/oor150_cells.npz --oor_weight 1.0 --oor_power 4 --fix_sigma --sigma0 1.0 --natal $B/inits/nucal/natal_records_mayjul_enc_noapr_nativeadult.npz --natal_form cell --natal_t_offset 1"
+if [ $M = prep ]; then
+  PROG=$H/vi_prep_mass.py; unset SMC_CAL SMC_TEST_IDENTITY_HESS SMC_FLOOR
+  export SMC_REF_MODE=1 SMC_REF_MAXITER=${SMC_REF_MAXITER:-3000} SMC_DIR=$OUT VI_PREP_COPY=${VI_FP_MASSOUT:-$VR/ref/FP_mass.npz}
+else
+  PROG=$H/vi_fit.py
+  export VI_METHOD=$M VI_DIR=$OUT VI_MASS=${VI_MASS:-$VR/ref/FP_mass.npz}; unset VI_SMC_FINAL
+  [ -f $VI_MASS ] || { vlog "REFUSE: no $VI_MASS"; rm -rf $GL; touch $OUT/FAILED; exit 2; }
+fi
+vlog "start $M gpu $CUDA_VISIBLE_DEVICES job ${SLURM_JOB_ID:-x} env: $ENVS"
+nvidia-smi -i $CUDA_VISIBLE_DEVICES --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,noheader -l 60 > $OUT/gpumem_$(date +%s).csv 2>/dev/null & MP=$!
+( while :; do touch $OUT/heartbeat; sleep 60; done ) & HB=$!
+$Q/gpu_run.sh $PROG $DATA $EXTRA --hmc --init $INIT --out $OUT/launch_$(date +%s) --seed $SEED --hmc_hours 1000 >> $OUT/run.log 2>&1 &
+PY=$!
+trap 'kill -TERM $PY 2>/dev/null; wait $PY; kill $MP $HB 2>/dev/null; [ -f $RES ] || requeue "terminated"; rm -rf $GL; exit 143' TERM
+wait $PY; rc=$?
+kill $MP $HB 2>/dev/null; rm -rf $GL
+vlog "end rc $rc result $( [ -f $RES ] && echo yes || echo NO)"
+if [ ! -f $RES ]; then
+  if [ $rc -gt 128 ] && [ $rc -lt 160 ]; then requeue "python killed by signal $((rc-128))"; else touch $OUT/FAILED; fi
+fi
+exit $rc
+=================== hmc/fp_after_pause.sh
+#!/bin/bash
+# fp_after_pause.sh (12-11, user: pause SMC island 2 at its next checkpoint; VI + flow for the persistence-field version FP)
+# 1) wait for island 2's stage-2 record (pws10 saves smc_state.npz BEFORE logging a stage, l.1144-1145), 2) stop island 2,
+# 3) on N3's freed GPU: FP VI prep -> mean-field s1 -> flow s1 (flow-v2 settings of the PNK / final-model flows; warm start = FP mf s1)
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; F=$B/runs/final; H=$B/hmc; R=/scratch/07980/bwa386/houfin_vi; L=$F/fp_chain.log
+log() { echo "$(date '+%m-%d %T') $*" >> $L; }
+log "armed: waiting for island 2 stage 2"
+until grep -q '"stage": "smc_stage", "n_stage": 2' $F/SMC_FIN_i2/smc_trace.jsonl 2>/dev/null; do sleep 60; done
+sleep 20; log "island 2 stage 2 logged (state saved); stopping island 2: $(ls -la --time-style=+%H:%M:%S $F/SMC_FIN_i2/smc_state.npz | awk '{print $6}')"
+pkill -f "SMC_FIN_i2"; sleep 30
+for i in $(seq 1 30); do u=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1 | tr -d ' '); [ "${u:-99999}" -lt 1500 ] && break; sleep 20; done
+log "GPU free ($u MiB); island 2 paused at $(grep -c '"stage": "smc_stage"' $F/SMC_FIN_i2/smc_trace.jsonl) stages"
+SMC_ALLOW_NEG=1 SMC_REF_MAXITER=50 bash $H/vi_task_fp.sh prep 1 fp_prep > $F/fp_prep.out 2>&1; log "prep rc $? mass $(ls $R/ref/FP_mass.npz 2>&1)"
+[ -f $R/ref/FP_mass.npz ] || { log "STOP: no FP_mass"; exit 1; }
+bash $H/vi_task_fp.sh mf 1 > $F/fp_mf.out 2>&1; log "mf rc $? result $(ls $R/runs/fp_mf_s1/result.json 2>&1)"
+[ -f $R/runs/fp_mf_s1/state.pkl ] || { log "STOP: no mf state"; exit 1; }
+VI_FLOW_CAP=0.5 VI_FLOW_SHCAP=2.0 VI_FLOW_OUTSCALE=0.2 VI_PILOT_MINVALID=0.8 VI_FLOW_INIT=$R/runs/fp_mf_s1/state.pkl bash $H/vi_task_fp.sh flow 1 fp_flow2_s1 > $F/fp_flow.out 2>&1; log "flow rc $?"
+=================== runs/cpuq/gpu_task.sh
+#!/bin/bash
+# gpu_task.sh TASK : run a CPU-pool task (runs/cpuq/tasks_gpu/TASK.task, moved out of the CPU queue) on a gpuq A100 slot, segment
+# after segment (plan2.py resume) until done; writes cpuq/done/TASK like a CPU lane. Waits while a CPU lane still holds its claim.
+export XLA_PYTHON_CLIENT_MEM_FRACTION=.45
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; Q=$B/runs/cpuq; t=$1; tf=$Q/tasks_gpu/$t.task
+if pgrep -u bwa386 -f "laplace_fit.py --hmc" >/dev/null; then echo "HMC on $(hostname -s); refusing"; exit 3; fi
+B0=$B; DATA0="--range_absence $B/inits/range_absence_final.npz --specimens $B/inits/specimens_cache_collectors.npz --specimen_counts --native_viable $B/inits/native_viable_cells_eco.npz --native_viable_scale .05 --cbc_counts /work/07980/bwa386/ls6/houfin/research/grid54/inputs/cbc_early_20261110_rel1000/cbc_early.npz --cbc_count_mode latent --cbc_source bbl --cbc_bbl_pairs $B/inits/bbl_summer_winter_pairs_nozero.csv --cbc_drift lin --bbl $B/inits/bbl_adult_marray.npz --bbl_until 2024 --bbl_disease --cbc_include_holdout --drop_pseudozeros"
+while [ -e $Q/claims/$t ]; do echo "$(date +%T) waiting for the CPU lane holding $t: $(cat $Q/claims/$t/who)"; sleep 120; done
+OV=; INIT=; MAXIT=2500; RUNDIR=; PROG=$B/code/research/exp/invasion_sandbox/laplace_fit.py; DATA=$DATA0; EXTRA=; FIRST=; unset CODE; . $tf
+for k in 1 2 3 4 5 6; do
+  read st init mi seg tot < <(python3 $Q/plan2.py $RUNDIR $MAXIT $INIT)
+  if [ "$st" = DONE ]; then touch $Q/done/$t; echo "$(date +%T) $(hostname -s) GPU $t DONE ($tot it, $seg)" | tee -a $Q/logs/lanes.log; exit 0; fi
+  f=; [ "$seg" = "$RUNDIR/seg1" ] && f=$FIRST; mkdir -p $RUNDIR
+  echo "$(date +%T) $(hostname -s) GPU $t START $seg init $init maxiter $mi (done $tot)" | tee -a $Q/logs/lanes.log
+  AGE_MODEL_CONFIG=$OV $Q/gpu_run.sh $PROG $DATA $EXTRA $f --init $init --maxiter $mi --out $seg > $seg.log 2>&1
+  rc=$?; echo "$(date +%T) $(hostname -s) GPU $t END $seg rc $rc $(head -c 160 $seg/result.json 2>/dev/null)" | tee -a $Q/logs/lanes.log
+  if [ $rc -ne 0 ] && [ ! -e $seg/best_params.npz ]; then mv $seg $RUNDIR/aborted_gpu_$(basename $seg)_rc$rc; mv $seg.log $RUNDIR/aborted_gpu_$(basename $seg)_rc$rc.log; exit $rc; fi
+done
+=================== runs/cpuq/tasks_gpu/04_SCR_KA_FP_F_gpu.task
+# 12-11 calibration-field re-validation arm FP: locked final model, input_dir ens2ka -> ens2fp only (ledger 827-830)
+# 12-10 weak A + B (user: loosen, same form): log sd .5 both
+# 12-09 overnight arm MVA1B1RD = NB2 + [HOUFIN_LEAVE_REAL=1 HOUFIN_PSI_ANNUAL=1 HOUFIN_ADULT_RES_RHOINIT=0.2 HOUFIN_LEAVE_REF=/work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/leave_ref_KA_F.npz HOUFIN_LEAVE_RATIO=1 HOUFIN_DISP_ORDER=1 HOUFIN_LEAVE_RATIO_SD=0.5 HOUFIN_DISP_ORDER_SD=0.5] overlay suffix 'mv'
+# 12-09 single change NB2 on the corrected base (ledger 694/699): code_cand3 + HOUFIN_NEST_NOALLEE=1 HOUFIN_NO_BLATE=1 HOUFIN_LEAVE_REAL=1 HOUFIN_PSI_ANNUAL=1 HOUFIN_ADULT_RES_RHOINIT=0.2 HOUFIN_LEAVE_REF=/work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/leave_ref_KA_F.npz HOUFIN_LEAVE_RATIO=1 HOUFIN_DISP_ORDER=1 HOUFIN_LEAVE_RATIO_SD=0.5 HOUFIN_DISP_ORDER_SD=0.5; warm start from the corrected-base F MAP
+# 12-08 corrected base = CAND2 + knot-anchored calibration field (ledger 686/694); warm start from the CAND2 MAP
+# 12-04 night (user: finalize candidate): POP base (population adult leaving prior) + separate native/introduced kernels (patch_natk incl. BBL-chain remat, HOUFIN_NATK=1 HOUFIN_REC_PRIOR=1 HOUFIN_AJ_MEMB_EXACT=1); init POP_F MAP ; + literature 54-km leaving modes (overlay _lit: native juv .13, native adult pop .05, outside juv .20, outside adult pop .075); init converged PNK ; adult distance prior mode 100 km, kappa 8 (user 12-05); init converged PNKL ; 12-06 CAND2: + approved informed recovery prior (HOUFIN_REC_PRIOR=1, user 12-04) + exact adult-journey membership (HOUFIN_AJ_MEMB_EXACT=1); tree _cand2; init PNKL100 F MAP
+export CODE="/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand5" HOUFIN_SMOOTH_KINKS=1 HOUFIN_CONC_AT_MU0= HOUFIN_AJ_MEMB_SAFE=1 HOUFIN_SETTLE_PERPIECE=1 HOUFIN_PATH_FINE=1 HOUFIN_OOR_HINGE=1 HOUFIN_BBL_SAFELOG=1 HOUFIN_BAND_SETTLE=1 HOUFIN_ADULT_RES=1 HOUFIN_DEP_CAP=1 HOUFIN_DEP_LOGIT=1 HOUFIN_POP_LEAVE_PRIOR=1 HOUFIN_NATK=1 HOUFIN_REC_PRIOR=1 HOUFIN_AJ_MEMB_EXACT=1 HOUFIN_NEST_NOALLEE=1 HOUFIN_NO_BLATE=1 HOUFIN_LEAVE_REAL=1 HOUFIN_PSI_ANNUAL=1 HOUFIN_ADULT_RES_RHOINIT=0.2 HOUFIN_LEAVE_REF=/work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/leave_ref_KA_F.npz HOUFIN_LEAVE_RATIO=1 HOUFIN_DISP_ORDER=1 HOUFIN_LEAVE_RATIO_SD=0.5 HOUFIN_DISP_ORDER_SD=0.5
+PROG="/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand5/research/exp/invasion_sandbox/laplace_fit_diag.py"
+OV="/work/07980/bwa386/ls6/houfin/research/takeover_claude/refit1202/finch/scr/ov/OV_SCR_ddLw_c22_litad100_KA_mv_FP.json"
+INIT="/scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KA_MVA1B1RDwc2_F_gpu/seg1/best_params.npz"
+MAXIT="3000"
+RUNDIR="/scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KA_FP_F_gpu"
+EXTRA="--natal_gamma_fixed 0 --oor /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/oor1124/oor150_cells.npz --oor_weight 1.0 --oor_power 4 --fix_sigma --sigma0 1.0 --natal /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/nucal/natal_records_mayjul_enc_noapr_nativeadult.npz --natal_form cell --natal_t_offset 1"
+DATA="--range_absence /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/oor1124/range_absence_oor150.npz --specimens /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/oor1124/specimens_oor150.npz --specimen_counts --native_viable /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/native_viable_cells_eco.npz --native_viable_scale .05 --cbc_counts /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/oor1124/cbc_early_oor150.npz --cbc_count_mode latent --cbc_source bbl --cbc_bbl_pairs /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/bbl_summer_winter_pairs_nozero.csv --cbc_drift lin --bbl /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/bbl_adult_marray.npz --bbl_until 2024 --bbl_disease --cbc_include_holdout --drop_pseudozeros"
+=================== runs/cpuq/tasks_gpu/04_SCR_KA_FP_HO_gpu.task
+# 12-11 calibration-field re-validation arm FP: locked final model, input_dir ens2ka -> ens2fp only (ledger 827-830)
+# 12-10 weak A + B (user: loosen, same form): log sd .5 both
+# 12-09 overnight arm MVA1B1RD = NB2 + [HOUFIN_LEAVE_REAL=1 HOUFIN_PSI_ANNUAL=1 HOUFIN_ADULT_RES_RHOINIT=0.2 HOUFIN_LEAVE_REF=/work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/leave_ref_KA_F.npz HOUFIN_LEAVE_RATIO=1 HOUFIN_DISP_ORDER=1 HOUFIN_LEAVE_RATIO_SD=0.5 HOUFIN_DISP_ORDER_SD=0.5] overlay suffix 'mv'
+# HO starts from the NB2 full-data MAP (matched-start protocol, ledger 743-744)
+# 12-09 single change NB2 on the corrected base (ledger 694/699): code_cand3 + HOUFIN_NEST_NOALLEE=1 HOUFIN_NO_BLATE=1 HOUFIN_LEAVE_REAL=1 HOUFIN_PSI_ANNUAL=1 HOUFIN_ADULT_RES_RHOINIT=0.2 HOUFIN_LEAVE_REF=/work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/leave_ref_KA_F.npz HOUFIN_LEAVE_RATIO=1 HOUFIN_DISP_ORDER=1 HOUFIN_LEAVE_RATIO_SD=0.5 HOUFIN_DISP_ORDER_SD=0.5; warm start from the corrected-base HO MAP
+# 12-08 corrected base = CAND2 + knot-anchored calibration field (ledger 686/694); warm start from the CAND2 MAP
+# 12-04 night (user: finalize candidate): POP base (population adult leaving prior) + separate native/introduced kernels (patch_natk incl. BBL-chain remat, HOUFIN_NATK=1 HOUFIN_REC_PRIOR=1 HOUFIN_AJ_MEMB_EXACT=1); init POP_HO MAP ; + literature 54-km leaving modes (overlay _lit: native juv .13, native adult pop .05, outside juv .20, outside adult pop .075); init converged PNK ; adult distance prior mode 100 km, kappa 8 (user 12-05); init converged PNKL ; SECOND TWIN START (noise floor): init POP_HOc MAP ; 12-06 CAND2: + approved informed recovery prior (HOUFIN_REC_PRIOR=1, user 12-04) + exact adult-journey membership (HOUFIN_AJ_MEMB_EXACT=1); tree _cand2; init PNKL100 HO MAP
+export CODE="/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand5" HOUFIN_SMOOTH_KINKS=1 HOUFIN_CONC_AT_MU0= HOUFIN_AJ_MEMB_SAFE=1 HOUFIN_SETTLE_PERPIECE=1 HOUFIN_PATH_FINE=1 HOUFIN_OOR_HINGE=1 HOUFIN_BBL_SAFELOG=1 HOUFIN_BAND_SETTLE=1 HOUFIN_ADULT_RES=1 HOUFIN_DEP_CAP=1 HOUFIN_DEP_LOGIT=1 HOUFIN_POP_LEAVE_PRIOR=1 HOUFIN_NATK=1 HOUFIN_REC_PRIOR=1 HOUFIN_AJ_MEMB_EXACT=1 HOUFIN_NEST_NOALLEE=1 HOUFIN_NO_BLATE=1 HOUFIN_LEAVE_REAL=1 HOUFIN_PSI_ANNUAL=1 HOUFIN_ADULT_RES_RHOINIT=0.2 HOUFIN_LEAVE_REF=/work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/leave_ref_KA_F.npz HOUFIN_LEAVE_RATIO=1 HOUFIN_DISP_ORDER=1 HOUFIN_LEAVE_RATIO_SD=0.5 HOUFIN_DISP_ORDER_SD=0.5
+PROG="/work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand5/research/exp/invasion_sandbox/laplace_fit_diag.py"
+OV="/work/07980/bwa386/ls6/houfin/research/takeover_claude/refit1202/finch/scr/ov/OV_SCR_ddLw_c22_litad100_HO_KA_mv_FP.json"
+INIT="/scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KA_FP_F_gpu/seg1/best_params.npz"
+MAXIT="3000"
+RUNDIR="/scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KA_FP_HO_gpu"
+EXTRA="--natal_gamma_fixed 0 --oor /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/oor1124/oor150_cells.npz --oor_weight 1.0 --oor_power 4 --fix_sigma --sigma0 1.0 --natal /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/nucal/natal_records_mayjul_enc_noapr_nativeadult.npz --natal_form cell --natal_t_offset 1"
+DATA="--range_absence /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/oor1124/range_absence_oor150.npz --specimens /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/oor1124/specimens_oor150.npz --specimen_counts --native_viable /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/native_viable_cells_eco.npz --native_viable_scale .05 --cbc_counts /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/oor1124/cbc_early_oor150.npz --cbc_count_mode latent --cbc_source bbl --cbc_bbl_pairs /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/bbl_summer_winter_pairs_nozero.csv --cbc_drift lin --bbl /work/07980/bwa386/ls6/houfin/research/takeover_claude/inits/bbl_adult_marray.npz --bbl_until 2024 --bbl_disease --cbc_include_holdout --drop_pseudozeros"
+chainA_step01.sh
+chainA_step04.sh
+chain_ARMACF10_B.running
+chain_ARMACF_A.running
+chain_ARMA_A.running
+chain_ARMA_B.running
+chain_HMC_S1116k8_A.failures
+chain_HMC_S1116k8_A.running
+chain_HMC_S1116k8_B.failures
+chain_HMC_S1116k8_B.running
+chain_HMC_S1116k8h5_A.running
+chain_HMC_S1116k8h5_B.running
+chain_HMC_S1116k8h_B.running
+chain_HMC_S1116pk_B.running
+chain_HMC_S1116pkf1_A.running
+chain_HMC_S1116pkf4_A.running
+chain_HMC_S1116pkf_A.running
+chain_HMC_S1116pkf_B.running
+chain_HMC_S1117fx2_A.running
+chain_HMC_S1117fx_B.running
+fp_after_pause.sh
+fpk_vi_chain.sh
+hmc_chain.sh
+hmc_chain.sh.bak_pre_gpulock_1117
+hmc_chain.sh.bak_pre_gpupick_1117
+hmc_chain.sh.bak_pre_initsd_1116
+hmc_chain.sh.bak_pre_multigpu_1116
+hmc_chain.sh.bak_pre_tailprior_1116
+hmc_chain.sh.v1_20261115
+kill_chainA.sh

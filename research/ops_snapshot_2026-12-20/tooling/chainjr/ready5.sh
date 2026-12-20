@@ -1,0 +1,2 @@
+JR=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr
+printf '12-14 14:06 READY (5 fixes): user go-ahead 12-14 (chain) + Z11 prior N(log 1.2, .5) (user via writer); writer identity: all-five f 208,607.16944 (+1e-4 vs all-four), off3 byte-identical; stage5 md5 all match; mk_jr rc 0\nsmoke = job 1 step 0 (KA_FP_F MAP, within 10 of 208,607.17); refit seeded from the 4-fix dev refit by seed5.sh\n' > $JR/READY; cat $JR/READY; echo "$(date '+%m-%d %T') READY written (5 fixes + Z11 prior)" >> $JR/chain.log

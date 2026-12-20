@@ -1,0 +1,2 @@
+D=/mnt/c/Users/brend/AppData/Local/Temp/claude/23b2334d1d63b197/1d135948-c54f-4d07-94f0-cc6b964cfcd5/scratchpad/fixattr; H=/mnt/e/Datasets/houfin/grid54/sandbox/SCREEN/heldout
+A=$1; B=$2; /home/breallis/houfin/venv/bin/python $D/ho_cmp_wsl.py ${A}_HO_rc ${B}_HO_rc > $H/cmp_${A}_vs${B}.md 2>&1; sed -n 1,30p $H/cmp_${A}_vs${B}.md | grep -E "minus|^\| (all|route|19|20|Eastern|Great|N American|NW|Northern|Mediterranean)"

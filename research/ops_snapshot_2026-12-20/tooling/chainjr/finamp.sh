@@ -1,0 +1,4 @@
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; OVD=$B/refit1202/finch/scr/ov; ST=$B/runs/jr/staged
+module load python3 >/dev/null 2>&1
+P=OV_SCR_ddLw_c22_litad100_; python3 $B/inits/mk_finamp.py $OVD/${P}KA_mv_FP_jr_fin.json $OVD/${P}KA_mv_FP_jr_amp5l.json $OVD/${P}KA_mv_FP_jr_finamp.json $OVD/${P}HO_KA_mv_FP_jr_fin.json $OVD/${P}HO_KA_mv_FP_jr_amp5l.json $OVD/${P}HO_KA_mv_FP_jr_finamp.json
+for s in F HO; do sed -e 's#_jr_fin.json#_jr_finamp.json#' -e 's#04_SCR_KAJR_FIN_#04_SCR_KAJR_FINAMP_#g' -e '1i # 12-17 FINAMP (user 12-17): FIN + AMP5L field correlation (amplitudes .5, all targets .895 / .915 vs H)' $ST/04_SCR_KAJR_FIN_${s}_gpu.task > $ST/04_SCR_KAJR_FINAMP_${s}_gpu.task; bash -n $ST/04_SCR_KAJR_FINAMP_${s}_gpu.task && grep "^OV\|^INIT\|^RUNDIR" $ST/04_SCR_KAJR_FINAMP_${s}_gpu.task; done

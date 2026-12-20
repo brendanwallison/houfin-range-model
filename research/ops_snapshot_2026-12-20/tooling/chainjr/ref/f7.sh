@@ -1,0 +1,1 @@
+cd /work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7 && md5sum src/model/age_forward.py src/model/age_priors.py research/exp/invasion_sandbox/laplace_fit_diag.py research/exp/invasion_sandbox/natal_lik.py research/exp/invasion_sandbox/bbl_prep.py; ls /work/07980/bwa386/ls6/houfin/research/takeover_claude/code_cand7jr 2>&1 | head -2

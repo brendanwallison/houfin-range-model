@@ -1,0 +1,1 @@
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; tail -8 $B/runs/jr/chain.log; cat /scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_F_gpu.plan2 2>/dev/null; ls /scratch/07980/bwa386/houfin_cpuq/SCR/ | grep KAJR

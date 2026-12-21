@@ -1,0 +1,2 @@
+J=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr; Q=${J%/jr}/cpuq/tasks_gpu; p=04_SCR_KAJR_; s=$Q/${p}HERRC270K02VS0H0_HO_gpu.task; b=$J/staged/${p}4FNA_HO_gpu.task
+sed -e "1s|.*|# 12-21 4FNA HO = withheld twin of the simplified four-field model (no error field, no regional severity); start = own F final|" -e '/^export/s/HOUFIN_DIS_NATW=1/HOUFIN_DIS_NATW=1 HOUFIN_NO_WSEV=1/' -e "s/HERRC270K02VS0H0/4FNA/g" $s > $b; bash -n $b && diff $s $b | grep '^>' | cut -c1-150; grep -c 'NO_WSEV=1' $b; grep '^OV' $b

@@ -1,0 +1,3 @@
+S=/scratch/07980/bwa386/houfin_cpuq/SCR
+for t in HERRC270K02VZS5 HERRC270K02VZS5H25 HERRC270K02VZS5H10; do d=$S/04_SCR_KAJR_${t}_F_gpu; for s in $d/seg*; do [ -d $s ] || continue; r=$(ls $s/*result*.json 2>/dev/null|head -1); if [ -n "$r" ]; then python3 -c "import json,sys;j=json.load(open('$r'));print('$t',' $(basename $s)',round(j.get('objective',0),2),'l2',j.get('gradient_l2'),'it',j.get('n_iter',j.get('iterations')))"; else echo "$t $(basename $s) running $(tail -c 200 $s/*.log 2>/dev/null | tr '\n' ' ' | tail -c 160)"; fi; done; done
+squeue -u bwa386 -o "%i %j %T %S %L" | grep -v pf_fits

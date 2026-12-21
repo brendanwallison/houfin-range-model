@@ -1,0 +1,2 @@
+Q=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/cpuq/tasks_gpu; O=/work/07980/bwa386/ls6/houfin/research/takeover_claude/refit1202/finch/scr/ov; SCR=/scratch/07980/bwa386/houfin_cpuq/SCR
+ls $O | grep fink02; ls $Q | grep -E "HERRC270(S10|K02)_"; diff $Q/04_SCR_KAJR_HERRC270S10_F_gpu.task $Q/04_SCR_KAJR_HERRC270K02_F_gpu.task | grep -oE '^[<>] (#.*|INIT.*|OV.*|RUNDIR.*|MAXIT.*|PROG.*)|HERR_SCALE=[0-9.]+'; md5sum $SCR/04_SCR_KAJR_HERRC270S10_F_gpu/seg*/best_params.npz | tail -2; grep -c perturb $Q/04_SCR_KAJR_HERRC270S10_F_gpu.task

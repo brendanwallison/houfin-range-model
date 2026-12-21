@@ -1,0 +1,2 @@
+cd /mnt/c/Users/brend/AppData/Local/Temp/claude/23b2334d1d63b197/1d135948-c54f-4d07-94f0-cc6b964cfcd5/scratchpad/fixattr; f=ho_auto2.sh; cp $f $f.bak_1221t
+awk '{print} /HERRC270K02VS0H0\)/{l=$0; sub(/HERRC270K02VS0H0\)/,"4FNA|4FNB)",l); sub(/HOUFIN_DIS_NATW=1/,"HOUFIN_DIS_NATW=1 HOUFIN_NO_WSEV=1",l); print l}' $f.bak_1221t > $f.new && bash -n $f.new && mv $f.new $f && diff $f.bak_1221t $f | cut -c1-330

@@ -1,0 +1,1 @@
+sed -n 55,82p /work/07980/bwa386/ls6/houfin/research/takeover_claude/hmc/laplace_fit_smc.py; grep -n "def _run_to_sentinel" -A30 /work/07980/bwa386/ls6/houfin/research/takeover_claude/hmc/vi_prep_mass_herr.py | grep -n "import\|laplace_fit_smc\|run_smc" 

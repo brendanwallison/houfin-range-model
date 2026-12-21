@@ -1,0 +1,2 @@
+d=/scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_HERRC270K02VZS5_F_gpu; for s in seg1 seg2; do [ -f $d/$s/result.json ] && python3 -c "import json;j=json.load(open('$d/$s/result.json'));print('$s',j['objective'],'l2',j.get('gradient_l2'),'it',j.get('n_iter',j.get('iterations')),str(j.get('stop_reason',j.get('message')))[:60])"; done
+tail -3 /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr/roll.log | cut -c1-200

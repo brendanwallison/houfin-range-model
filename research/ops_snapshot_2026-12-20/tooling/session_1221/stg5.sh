@@ -1,0 +1,4 @@
+Q=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/cpuq/tasks_gpu; cd $Q
+sed 's/HERRC270K02VKF1/HERRC270K02VZS11/g; s/jr_finkf1.json/jr_finspl0k02.json/; s/^export /export HOUFIN_ZSMOOTH=11 /' 04_SCR_KAJR_HERRC270K02VKF1_F_gpu.task > 04_SCR_KAJR_HERRC270K02VZS11_F_gpu.task.stage
+sed -i '1s/.*/# 12-20 variant VZS11 of the four-field sd-.2 model: DESK features smoothed in time (centred 11-yr running mean, HOUFIN_ZSMOOTH=11; split off lets year-to-year wobble enter every rate at full amplitude; ledger 1177). Start = four-field restart-3 seg2 best (215,733.8)./' 04_SCR_KAJR_HERRC270K02VZS11_F_gpu.task.stage
+grep -oE "HOUFIN_ZSMOOTH=[0-9]+|HOUFIN_ALLEE[A-Z_]*=[0-9.]+|HOUFIN_HERR_SCALE=[0-9.]+|jr_fin[a-z0-9]+\.json|INIT=\"[^\"]*\"|HERRC270K02V[A-Z0-9]+" 04_SCR_KAJR_HERRC270K02VZS11_F_gpu.task.stage | sort | uniq -c; grep -c "^export" 04_SCR_KAJR_HERRC270K02VZS11_F_gpu.task.stage

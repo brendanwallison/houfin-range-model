@@ -1,0 +1,1 @@
+ssh -n -o BatchMode=yes v330-014 "pgrep -u bwa386 -af 'python.*[V]S0H10R' | grep -oE 'perturb [^ ]+ --seed [0-9]+|init [^ ]+|maxiter [0-9]+' | sort -u; nvidia-smi --query-gpu=index,name,memory.used,utilization.gpu --format=csv,noheader"

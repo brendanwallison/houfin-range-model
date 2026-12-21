@@ -1,0 +1,2 @@
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude; date; tail -8 $B/runs/4fn/dispatch.log; squeue -j 3696457 -o '%i %T %S %e %L %N'; grep -n 'end\|lane\|timeout\|SLURM' $B/hmc/smc_dwns_run.sh | cut -c1-220 | head -30
+tail -6 $B/runs/jr/roll.log | cut -c1-250; ssh -n c305-004 'nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader; ps -u $USER -o pid,etime,args | grep -E "timeout|laplace" | grep -v grep | cut -c1-140'

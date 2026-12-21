@@ -1,0 +1,2 @@
+V=/scratch/07980/bwa386/houfin_vi/runs/4fnc_mf_s1; ls -la $V; grep -nE 'Error|error|Traceback|RESOURCE|OOM|out of memory' $V/run.log | cut -c1-250 | tail -12; grep -oE '"stage": "advi".{0,200}' $V/run.log | tail -2
+tail -4 /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr/roll.log | cut -c1-200; ssh -n v330-014 'nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader; ps -u $USER -o pid,etime,args | grep -E "vi_fit|laplace" | grep -v grep | cut -c1-120'

@@ -1,0 +1,1 @@
+V=/scratch/07980/bwa386/houfin_vi/runs/4fnc_mf_s1; grep -vE 'cuda_executor|^\s*$' $V/run.log | tail -40 | cut -c1-260; echo; date; ssh -n v330-014 'nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader'; grep -n 'retry\|attempt\|for i in' /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/cpuq/gpu_run.sh | head

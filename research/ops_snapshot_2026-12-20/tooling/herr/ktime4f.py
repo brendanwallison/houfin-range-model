@@ -1,7 +1,7 @@
 import numpy as np
 F='/mnt/e/Datasets/houfin/grid54/sandbox/FIXATTR/'
 g=np.load('/mnt/e/Datasets/houfin/grid54/sandbox/SCREEN/ro/dump_rfship.npz'); rows,cols=g['rows'],g['cols']; gp=g['l1']==9
-A=[('leader','FINDWNS05_F_seg1'),('split_on_.5','HERRC270K02_F_seg2'),('split_on_.1','HERRC270S10_F_seg5'),('4f_rough','HERRC270SPL0K02_F_seg2'),('4f_final','HERRC270SPL0K02_F_seg4')]
+A=[('leader','FINDWNS05_F_seg1'),('split_on_.5','HERRC270K02_F_seg2'),('split_on_.1','HERRC270S10_F_seg5'),('4f_rough','HERRC270SPL0K02_F_seg2'),('4f_final','HERRC270SPL0K02_F_seg4'),('4f_k1','HERRC270K02VS0K1_F_seg1'),('4f_.1_mid','HERRC270K02VS0H10_F_seg2')]
 D={}
 for nm,f in A:
     d=np.load(F+'ro_roll_'+f+'.npz'); T=d['K_flat'].shape[0]; sc=float(d['s__k_level_route_counts'])/float(d['s__k_level'])

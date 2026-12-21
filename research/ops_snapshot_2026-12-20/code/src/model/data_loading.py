@@ -472,6 +472,28 @@ def load_data(input_dir, target_device=None, precision="float32", verbose=True):
             if int(c.get("source_latent_dim", r)) > r:
                 c["truncation"] = "top_eigenfeatures"
             meta["z_kernel_contract"] = c
+    _zsw = int(os.environ.get("HOUFIN_ZSMOOTH", "0") or 0)
+    if _zsw > 1:
+        # 12-20 (default off): centred running mean of the DESK features over _zsw model years (window truncated
+        # at the record ends), applied to Z and Z_disp before anything reads them. Keeps decadal habitat change,
+        # removes year-to-year wobble that, with the split readout off, enters every vital rate at full amplitude.
+        def _rmean_t(a, w=_zsw):
+            a = np.ascontiguousarray(a)
+            out = a if a.flags.writeable else np.empty_like(a)   # in place when we own the array (blocks are copied first)
+            T = a.shape[0]; h = w // 2
+            flat = a.reshape(T, -1)
+            o = out.reshape(T, -1)
+            step = max(1, (1 << 22) // max(1, T))
+            for c0 in range(0, flat.shape[1], step):
+                blk = flat[:, c0:c0 + step].astype(np.float64)
+                cs = np.vstack([np.zeros((1, blk.shape[1])), np.cumsum(blk, 0)])
+                lo = np.clip(np.arange(T) - h, 0, T); hi = np.clip(np.arange(T) + h + 1, 0, T)
+                o[:, c0:c0 + step] = ((cs[hi] - cs[lo]) / (hi - lo)[:, None]).astype(a.dtype)
+            return out
+        meta["Z_gathered"] = _rmean_t(meta["Z_gathered"])
+        meta["Z_disp_gathered"] = _rmean_t(meta["Z_disp_gathered"])
+        if verbose:
+            print(f"  [zsmooth] DESK features: centred {_zsw}-year running mean over time")
     if rspec.get("split"):
         # population_model.readout.split: the cell's long-run level z-bar (mean over the reference
         # window, default 1996-2025 -- the DESK E012/E059e choice; a recent window erases the gain)
@@ -640,6 +662,8 @@ def load_data(input_dir, target_device=None, precision="float32", verbose=True):
             meta["Z_disp_seg_gathered"] = np.ascontiguousarray(np.asarray(smem)[..., columns])
         else:
             meta["Z_disp_seg_gathered"] = np.ascontiguousarray(np.asarray(smem)[..., :Mz])
+        if _zsw > 1:   # 12-20 HOUFIN_ZSMOOTH: same running mean on the segmented path features
+            meta["Z_disp_seg_gathered"] = _rmean_t(meta["Z_disp_seg_gathered"])
         if rspec.get("split"):
             # DIAGNOSTIC copy (code_diag 2026-11-11): the segments' ref-window mean, as Z_disp_ref above (same window)
             meta["Z_disp_seg_ref"] = meta["Z_disp_seg_gathered"][win].mean(axis=0)

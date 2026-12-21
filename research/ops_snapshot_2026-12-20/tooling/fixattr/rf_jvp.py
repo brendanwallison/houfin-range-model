@@ -32,6 +32,7 @@ def diag(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
     def save(): rpath.write_text(json.dumps(R, indent=1, default=float))
     labs, ok = P9.element_labels(coords, parts, a, np.asarray(x0).size); assert ok
     li = {l: i for i, l in enumerate(labs)}; MV.extend([k for k in ("natk_dlog_common", "natk_dlog_juv", "natk_dlog_ad", "natk_shape_z_juv", "natk_shape_z_ad", "intro_mix_tmid_z", "intro_mix_tau_z", "intro_mix_end_z") if k in li and k not in MV]); MV[:] = [k for k in MV if k in li]; imv = np.array([li[k] for k in MV])
+    (OUT / f'labs_{TAG}.json').write_text(json.dumps(list(labs)))
     x0 = jnp.asarray(np.asarray(x0, np.float64))
     fv = dict(zip(parts.__code__.co_freevars, parts.__closure__))
     cell = fv['log_density']; orig = cell.cell_contents; hold = {}
@@ -228,6 +229,7 @@ def diag(a, parts, coords, x0, jax, jnp, info, sig_cfg, t0):
         obj, F, SC = jax.jit(rof)(x0, big); hold.clear()
         F = {k: np.asarray(v) for k, v in F.items()}; SC = {k: np.asarray(v, np.float64) for k, v in SC.items()}
         g = float(np.ravel(SC['allee_gamma'])[0])
+        if 'allee_k' in SC: _af.ALLEE_AGG_K = float(np.ravel(SC['allee_k'])[0])   # 12-20 learnable k: use the fitted value, not the traced global
         mated = np.asarray(_af.allee_mated_fraction(jnp.asarray(g * F['Na_grid']))).astype(np.float16)
         np.savez_compressed(OUT / f'ro_{TAG}.npz', objective=float(obj), mated=mated,
                             **{k: v.astype(np.float32) for k, v in F.items()}, **{'s__' + k: v for k, v in SC.items()})

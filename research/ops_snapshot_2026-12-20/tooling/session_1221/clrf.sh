@@ -1,0 +1,1 @@
+J=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr; f=$J/failed_04_SCR_KAJR_4FNB_HO_gpu; cat $f; [ $(wc -l < $f) = 1 ] && grep -q 'rc 143' $f && mv $f $J/cleared_4FNB_HO_1221 && echo cleared; ls $J | grep '^failed_.*4FN'

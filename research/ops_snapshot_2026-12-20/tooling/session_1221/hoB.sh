@@ -1,0 +1,2 @@
+S=/scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_4FNB_HO_gpu; ls $S $S/seg2; grep -oE '"(gradient_l2|gradient_max|message|n_iterations|iterations|success|status|objective)": [^,]*' $S/seg2/result.json | head; tail -3 $S/seg2.log | cut -c1-600; grep -oE '"adult_p_fixed_mean": [0-9.]+|"stage": "[a-z_]*refresh[a-z_]*".*' $S/seg2.log $S/seg3.log | cut -c1-300 | tail -8
+sed -n 30,60p /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr/roll.sh | cut -c1-260; cat /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/cpuq/plan2.py | head -50

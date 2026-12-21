@@ -4,7 +4,7 @@ Written for the author, to decide the final model. It reads the round from the c
 
 Two conventions recur below:
 - Withheld deltas are arm minus base. Negative means better.
-- Native juvenile leaving is the landing-cell parameter L, which is what the prior acts on (register A1). Realized leaving is 1.13–1.57× L (register B12). The live prior is IG(10, 1.65): MAP peak .15, 5–95% .105–.304.
+- **Correction 12-21 (ledger 1190):** the live priors act on REALIZED leaving (HOUFIN_LEAVE_REAL=1): introduced juvenile IG(10, 2.475), introduced adult IG(10, .99); native through the native/introduced ratio, log ~ N(log .67, .5). The rest of this bullet, and percentiles quoted below for native L, are superseded. Original text: native juvenile leaving is the landing-cell parameter L, which is what the prior acts on (register A1). Realized leaving is 1.13–1.57× L (register B12). The live prior is IG(10, 1.65): MAP peak .15, 5–95% .105–.304.
 
 ---
 

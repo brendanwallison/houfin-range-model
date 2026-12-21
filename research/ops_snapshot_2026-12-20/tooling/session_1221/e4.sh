@@ -1,0 +1,1 @@
+grep -oE '"(objective|gradient_l2|iterations|message)"[^,}]*' /scratch/07980/bwa386/houfin_cpuq/SCR/04_SCR_KAJR_4FNA_HO_gpu/seg2/result.json | tr '\n' ' '; echo; tail -3 /work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr/roll.log | cut -c1-150

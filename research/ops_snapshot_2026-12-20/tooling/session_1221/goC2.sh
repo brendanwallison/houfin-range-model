@@ -1,0 +1,4 @@
+J=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/jr; Q=${J%/jr}/cpuq/tasks_gpu; D=${J%/jr}/cpuq/done; SCR=/scratch/07980/bwa386/houfin_cpuq/SCR; p=04_SCR_KAJR_
+sed -e "1s|.*|# 12-21 4FNCS HO = withheld twin of the simplified model, third start (4FNC_F), from its latest checkpoint while F still runs|" -e 's/4FNA/4FNCS/g' -e "s|^INIT=.*|INIT=\"$SCR/${p}4FNC_F_gpu/seg1/best_params.npz\"|" $Q/${p}4FNA_HO_gpu.task > $Q/${p}4FNCS_HO_gpu.task
+bash -n $Q/${p}4FNCS_HO_gpu.task && diff $Q/${p}4FNA_HO_gpu.task $Q/${p}4FNCS_HO_gpu.task | grep '^>' | cut -c1-150; touch $D/${p}4FNCS_F_gpu
+cp $J/order_extra $J/order_extra.bak_1221z; sed -i -E '1s/VI4FN_(MF|FL)[12] //g; 1s/4FNC_F /4FNC_F 4FNCS_HO /' $J/order_extra; head -1 $J/order_extra | cut -c1-110; for x in MF1 MF2 FL1 FL2; do mv $Q/${p}VI4FN_${x}_gpu.task $J/staged/; done; ls $Q | grep -E '4FN'

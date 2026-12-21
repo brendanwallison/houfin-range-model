@@ -1,4 +1,4 @@
-F=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/dwns/dwns_i1
+F=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/4fn/4fn_i1
 echo "Q $(squeue -h -u bwa386 -n smc_dwns -o '%i:%T:%M:%R' </dev/null | tr '\n' ' ')"
 echo "NST $(grep -c '"smc_stage"' $F/smc_trace.jsonl 2>/dev/null </dev/null || echo 0)"
 echo "NEX $(grep -c 'exit rc' $F/legs.log 2>/dev/null </dev/null || echo 0)"

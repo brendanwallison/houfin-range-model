@@ -32,6 +32,9 @@ if last and os.path.exists(f'{last}/result.json'):
         elif os.path.exists(f'{R}/perturb_next'): os.remove(f'{R}/perturb_next')
     if tot >= MAX or ('TOTAL NO. OF ITERATIONS' not in r['message'] and (not last_stall or stalled >= CAP)):
         print('DONE', f'{BEST}/best_params.npz', 0, BEST, tot); sys.exit()
+# 12-21: last segment cut by the time limit (no result.json) -> a perturb_next left from the stall before it is stale; without this the
+# next segment restarts perturbed from the timed-out segment's progress
+if last and not os.path.exists(f'{last}/result.json') and os.path.exists(f'{last}/best_params.npz') and os.path.exists(f'{R}/perturb_next'): os.remove(f'{R}/perturb_next')
 init = INIT
 for s in reversed(segs):
     if os.path.exists(f'{s}/best_params.npz'): init = f'{s}/best_params.npz'; break

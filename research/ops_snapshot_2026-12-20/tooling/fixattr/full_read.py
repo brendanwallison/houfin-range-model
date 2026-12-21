@@ -1,11 +1,11 @@
-"""full_read.py ARM_TASK SEG TERMS_TAG [HO_LINE] (12-19): the STANDARD read set for one finished fit, vs FINDW05 and the leader FINDWNS05.
+"""full_read.py ARM_TASK SEG TERMS_TAG [HO_LINE] (12-19): the STANDARD read set for one finished fit, vs the previous leader FINDWNS05 and the leader 4FN (4FNC_F, ledger 1246).
 Items (houfin-read-results-on-landing): 1 in-sample data/prior split (terms_one rf_t_<TERMS_TAG>.json); 2 withheld line (pass vsany.sh output, else PENDING);
 3 all four movement groups (realised leaving + distance, kernel means/shapes); 4 Plains sinks land/occupied/breeders by era; 5 Plains capacity regulation
 (N/K + median capacity on shared occupied cells, 1966-93); plus Plains vital rates. A missing item prints MISSING - never silently skipped."""
 import json, re, sys, os, numpy as np
 R = '/mnt/e/Datasets/houfin/grid54/sandbox/ROLL/'; F = '/mnt/e/Datasets/houfin/grid54/sandbox/FIXATTR/'
 arm, seg, tt = sys.argv[1], sys.argv[2], sys.argv[3]; ho = sys.argv[4] if len(sys.argv) > 4 else None
-BASES = [('FINDW05', 'FINDW05_F', 'seg1', 'FINDW05_final'), ('leader', 'FINDWNS05_F', 'seg1', 'FINDWNS05_final')]
+BASES = [('prev leader', 'FINDWNS05_F', 'seg1', 'FINDWNS05_final'), ('leader', '4FNC_F', 'seg2', '4fncfinal')]   # 12-21: leader = simplified four-field model (ledger 1246)
 ARMS = BASES + [(arm, arm, seg, tt)]
 def md(a, s):
     p = f'{R}04_SCR_KAJR_{a}_gpu/{s}.md'
@@ -19,7 +19,7 @@ out.append('\n## 1. In-sample terms (data = total - prior)')
 if T[arm] is None: out.append('MISSING terms file rf_t_%s.json' % tt)
 else:
     ks = [k for k in T[arm] if any(T[n] and abs(T[n].get(k, 0) or 0) > 0 for n in T) and k != 'total']
-    out.append('| term | ' + ' | '.join(T) + f' | {arm}-FINDW05 | {arm}-leader |'); out.append('|---' * (len(T) + 3) + '|')
+    out.append('| term | ' + ' | '.join(T) + f' | {arm}-prev leader | {arm}-leader |'); out.append('|---' * (len(T) + 3) + '|')
     for k in ks + ['total']:
         v = [(T[n] or {}).get(k, float('nan')) or 0 for n in T]; out.append(f'| {k} | ' + ' | '.join(f'{x:.1f}' for x in v) + f' | {v[2]-v[0]:+.1f} | {v[2]-v[1]:+.1f} |')
     d = [T[n]['total'] - T[n]['prior'] for n in T]; out.append(f'| DATA (total-prior) | ' + ' | '.join(f'{x:.1f}' for x in d) + f' | {d[2]-d[0]:+.1f} | {d[2]-d[1]:+.1f} |')

@@ -1,0 +1,4 @@
+SCR=/scratch/07980/bwa386/houfin_cpuq/SCR; DN=/work/07980/bwa386/ls6/houfin/research/takeover_claude/runs/cpuq/done
+rm -f $SCR/04_SCR_KAJR_HERRC270S10_F_gpu/perturb_next $SCR/04_SCR_KAJR_HERRC270SPL0_F_gpu/perturb_next
+for t in HERRC270SPL0_F HERRC270SPL0_HO HERRC270S10_F HERRC270S10_HO HERRC270S25_F HERRC270S25_HO FINDWNS05_F FINDWNS05_HO FINDW05_F; do d=$SCR/04_SCR_KAJR_${t}_gpu; [ -d $d ] || { echo "$t no dir"; continue; }
+ for s in $(ls -d $d/seg[0-9]* 2>/dev/null | grep -v log); do python3 -c "import json;r=json.load(open('$s/result.json'));print('$t', '$s'.split('/')[-1], round(r['objective'],2), 'l2',round(r['gradient_l2'],1),'max',round(r['gradient_max'],1), r['iterations'], r['message'][:40])" 2>/dev/null; done; ls $DN | grep -c "^04_SCR_KAJR_${t}_gpu$" | sed "s/^/  done marker: /"; done

@@ -1,0 +1,2 @@
+SCR=/scratch/07980/bwa386/houfin_cpuq/SCR
+for t in HERRC270SPL0K02_F HERRC270SPL0K02M1_F HERRC270SPL0K02M2_F; do d=$SCR/04_SCR_KAJR_${t}_gpu; echo "== $t"; ls $d; for s in $(ls -d $d/seg[0-9] 2>/dev/null); do python3 -c "import json;r=json.load(open('$s/result.json'));print('$s'.split('/')[-1], round(r['objective'],2), 'l2',round(r['gradient_l2'],1), r['iterations'], r['message'][:45])" 2>/dev/null; done; L=$(ls -t $d/seg*.log 2>/dev/null|head -1); [ -n "$L" ] && tail -c 3000 $L | grep -oE '"objective": ?[0-9.]+' | tail -1; done

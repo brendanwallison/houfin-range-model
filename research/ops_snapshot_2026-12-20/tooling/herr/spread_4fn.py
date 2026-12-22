@@ -9,7 +9,7 @@ out, dirs = sys.argv[1], sys.argv[2:]
 # held-value refits (CPU cost deltas vs the leader 211,560.84; ledger rows 1245-1274); alpha_j filled from 4FNJ27/J26F when read
 HOLDS = {'native_leave_juv': [(.15, 2.8), (.349, 9.1)], 'else_leave_juv': [(.20, 9.4), (.37, 7.0), (.45, 26.0)],
          'else_leave_ad': [(.14, 4.4), (.33, 1.5), (.45, 8.0)], 'native_leave_ad': [(.25, 1.9), (.50, 2.1)],
-         'n50_raw': [(-4.4, 13.4), (-3.8, 4.5), (-3.6, 17.5)], 'alpha_j': json.loads(os.environ.get('AJ_HOLDS', '[]'))}
+         'n50_raw': [(-4.4, 13.4), (-3.8, 4.5), (-3.6, 17.5)], 'alpha_j': json.loads(os.environ.get('AJ_HOLDS', '[[2.7, 0.4]]'))}
 SINK = ('native_leave_juv', 'else_leave_juv', 'n50_raw', 'alpha_j')
 M = core.Model(); MAP = core.load_params(core.MAP_PARAMS); dm = DR.DrawMap(M, MAP); nc = dm.nc
 X = []; U = []

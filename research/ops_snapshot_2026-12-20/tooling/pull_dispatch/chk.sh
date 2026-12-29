@@ -1,0 +1,3 @@
+B=/work/07980/bwa386/ls6/houfin/research/takeover_claude
+for f in $B/inits/leave_ref_KA_F.npz /mnt/e/Datasets/houfin/grid54/sandbox/SCREEN/leave_ref_KA_F.npz $B/inits/oor1124/range_absence_oor150.npz $B/inits/oor1124/specimens_oor150.npz $B/inits/native_viable_cells_eco.npz $B/inits/oor1124/cbc_early_oor150.npz $B/inits/bbl_summer_winter_pairs_nozero.csv $B/inits/bbl_adult_marray_k0season.npz $B/inits/oor1124/oor150_cells.npz $B/inits/nucal/natal_records_mayjul_enc_noapr_nativeadult.npz /mnt/e/Datasets/houfin/grid54/sandbox/RENORM_JUV/bbl_adult_marray_k0season.npz; do if [ -e "$f" ]; then echo "ok      $f"; else echo "MISSING $f"; fi; done
+ps aux | grep "[l]aplace_fit_smc" | awk '{print $2, $NF}' | head

@@ -1,0 +1,2 @@
+T=/mnt/c/Users/brend/AppData/Local/Temp/claude/23b2334d1d63b197/1d135948-c54f-4d07-94f0-cc6b964cfcd5/scratchpad/pull/e2e/out
+cat $T/arms.log; for a in A_static B_pull; do echo "== $a"; grep -E '"stage": "(smc_workers|smc_stage|smc_balance|smc_stop|smc_worker_fallback)"' $T/$a/run.log | cut -c1-220 | tail -6; grep -iE "Traceback|Error" $T/$a/run.log | tail -3; tail -1 $T/$a/run.log | cut -c1-200; done; ps aux | grep -c "[l]aplace_fit_smc"
